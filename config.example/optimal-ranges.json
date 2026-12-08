@@ -1,0 +1,95 @@
+{
+  "_note": "Your evidence-based zones, drawn as coloured bands on trend charts. Not clinical data. An example set for iron, vitamin D and B12, drawn from the sources listed at the end: review it with your own doctor and edit freely. kind: target (green), borderline (amber), low or excess (red), upper (blue-grey), disputed (pale green). Tests without an entry show the lab range only.",
+  "ranges": [
+    {
+      "loinc": ["2276-4"],
+      "name": "Ferritin",
+      "unit": "ug/L",
+      "evidence": "Moderate below 50; the male 70 cut-off rests on one study (Troike & McShane 2025)",
+      "zones": [
+        { "to": 30, "kind": "low", "label": "<30 deficient (ASH 2026; Cochrane 2021)" },
+        { "from": 30, "to": 50, "kind": "borderline", "label": "30–50 suspect in older adults (Blood 2024; ASH 2026)" },
+        { "from": 50, "to": 70, "kind": "borderline-mild", "label": "50–70 borderline for men (Troike 2025)" },
+        { "from": 70, "to": 200, "kind": "target", "label": "70–200 target" },
+        { "from": 200, "to": 300, "kind": "upper", "label": "200–300 upper normal" },
+        { "from": 300, "kind": "excess", "label": ">300 check for overload" }
+      ]
+    },
+    {
+      "loinc": ["14801-5", "2502-3"],
+      "name": "Transferrin saturation",
+      "unit": "%",
+      "evidence": "Moderate: single large cohort (NHANES III) for the 24–40% optimum",
+      "zones": [
+        { "to": 20, "kind": "low", "label": "<20% iron-deficient (ASH 2026, ESC HF)" },
+        { "from": 20, "to": 24, "kind": "borderline", "label": "20–24% borderline" },
+        { "from": 24, "to": 40, "kind": "target", "label": "24–40% lowest mortality (Stack 2014)" },
+        { "from": 45, "kind": "excess", "label": ">45% screen for overload" }
+      ]
+    },
+    {
+      "loinc": ["718-7"],
+      "name": "Haemoglobin",
+      "unit": "g/L",
+      "evidence": "Moderate-strong: UK Biobank, about 500,000 people, Ann Intern Med 2026 (observational)",
+      "zones": [
+        { "to": 130, "kind": "low", "label": "<130 anaemia (WHO)" },
+        { "from": 130, "to": 140, "kind": "borderline", "label": "130–140 borderline: higher mortality (Ahmad 2026)" },
+        { "from": 140, "to": 160, "kind": "target", "label": "140–160 lowest mortality (Ahmad 2026)" }
+      ]
+    },
+    {
+      "loinc": ["14635-7", "1989-3", "62292-8"],
+      "name": "Vitamin D",
+      "unit": "nmol/L",
+      "evidence": "Disputed above 50: RCTs don't support higher targets; Mendelian randomisation shows mortality benefit only up to about 40–50",
+      "zones": [
+        { "to": 30, "kind": "low", "label": "<30 deficient" },
+        { "from": 30, "to": 50, "kind": "borderline", "label": "30–49 insufficient" },
+        { "from": 50, "to": 75, "kind": "target", "label": "≥50 adequate; 50–60 older adults (MJA 2012)" },
+        { "from": 75, "kind": "disputed", "label": "75+ higher target: disputed" }
+      ]
+    },
+    {
+      "loinc": ["14685-2"],
+      "name": "Total B12",
+      "unit": "pmol/L",
+      "evidence": "Strong below 258 (guideline); moderate and observational for the 300–600 target. Results taken while on B12 supplements or injections reflect the supplement, not tissue status",
+      "zones": [
+        { "to": 133, "kind": "low", "label": "<133 deficient (NICE NG239; Australian Prescriber 2026)" },
+        { "from": 133, "to": 258, "kind": "borderline", "label": "133–258 grey zone (NICE NG239)" },
+        { "from": 258, "to": 300, "kind": "borderline-mild", "label": "258–300 low-normal (Bailey 2013)" },
+        { "from": 300, "to": 600, "kind": "target", "label": "300–600 research-based target" },
+        { "from": 600, "kind": "excess", "label": ">600 check cause if not taking B12" }
+      ]
+    },
+    {
+      "loinc": ["72160-5"],
+      "name": "Active B12 (holotranscobalamin)",
+      "unit": "pmol/L",
+      "evidence": "Strong (guideline). No upper band was found in the research",
+      "zones": [
+        { "to": 25, "kind": "low", "label": "<25 deficient (NICE NG239)" },
+        { "from": 25, "to": 70, "kind": "borderline", "label": "25–70 grey zone (NICE NG239)" },
+        { "from": 70, "kind": "target", "label": ">70 deficiency unlikely (NICE NG239; Harrington 2025)" }
+      ]
+    }
+  ],
+  "sources": [
+    "ASH iron deficiency guideline (Powers et al., Blood Adv 2026)",
+    "Cochrane ferritin review (Garcia-Casal 2021)",
+    "How I treat anemia in older adults (Blood 2024)",
+    "Troike & McShane, Clin Biochem 2025",
+    "Stack et al., QJM 2014 (TSAT and mortality, NHANES III)",
+    "Ahmad et al., Ann Intern Med 2026 (Hb and mortality, UK Biobank)",
+    "Nowson et al., MJA 2012 (ANZ vitamin D position statement)",
+    "Sutherland et al., Lancet Diabetes Endocrinol 2021 (vitamin D Mendelian randomisation)",
+    "NICE NG239: Vitamin B12 deficiency in over 16s (2024)",
+    "Bedz and Forsyth, Australian Prescriber 2026 (B12 testing and treatment)",
+    "Harrington et al., Ann Clin Biochem 2025 (laboratory biomarkers for B12 status)",
+    "Bailey et al., Am J Clin Nutr 2013 (MMA change point for serum B12, NHANES)",
+    "Wolffenbuttel et al., BMC Medicine 2020 (serum B12 and mortality, NHANES)",
+    "Arendt et al., JNCI 2013 (high B12 as a marker for cancer)",
+    "Liu et al., Arch Gerontol Geriatr 2024 (B12 and mortality meta-analysis)"
+  ]
+}

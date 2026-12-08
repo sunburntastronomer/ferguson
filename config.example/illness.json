@@ -1,0 +1,7 @@
+{
+  "_note": "Defines what the Illness heatmap counts. A week is marked when a script was written for a medicine whose class matches 'include' and not 'exclude' (case-insensitive, matched against the class recorded on each medicine). excludeProduct drops scripts whose product name contains one of the words, such as a steroid cream. This follows the earlier illness-scripts export: oral antibiotics and oral steroid courses.",
+  "groups": [
+    { "name": "Antibiotic", "include": ["antibiotic"], "exclude": ["topical", "ophthalmic"] },
+    { "name": "Oral steroid", "include": ["systemic corticosteroid"], "exclude": [], "excludeProduct": ["cream", "ointment", "lotion"] }
+  ]
+}

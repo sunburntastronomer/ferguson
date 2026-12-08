@@ -1,0 +1,100 @@
+{
+  "_note": "Groups tests on the Results screen. Keys are LOINC codes; tests without a LOINC code are matched by name (case-insensitive) in 'names'. Anything unmatched shows under Other.",
+  "panels": [
+    {
+      "name": "Iron studies",
+      "loinc": ["2276-4", "14798-3", "14801-5", "14800-7", "2502-3", "30248-5", "3034-6"],
+      "names": ["ferritin", "serum iron", "iron", "transferrin", "transferrin saturation", "tibc", "soluble transferrin receptor"]
+    },
+    {
+      "name": "Vitamins and minerals",
+      "loinc": ["14635-7", "1989-3", "62292-8", "14685-2", "72160-5", "14732-2", "2601-3", "19123-9", "14866-8", "2000-8", "29265-6", "5763-8", "1995-0", "19072-8", "14879-1", "13965-9", "2753-2"],
+      "names": ["vitamin d", "25-oh vitamin d", "vitamin b12", "active b12", "folate", "magnesium", "zinc", "pth", "calcium"]
+    },
+    {
+      "name": "Full blood count",
+      "loinc": ["718-7", "6690-2", "777-3", "789-8", "787-2", "751-8", "731-0", "742-7", "711-2", "26450-7", "4544-3", "785-6", "786-4", "788-0", "704-7", "706-2", "26478-8", "26511-6"],
+      "names": ["haemoglobin", "hb", "wcc", "white cell count", "platelets", "rcc", "red cell count", "haematocrit", "hct", "mcv", "mch", "mchc", "rdw", "neutrophils", "lymphocytes", "monocytes", "eosinophils", "basophils", "reticulocytes"]
+    },
+    {
+      "name": "Kidney and electrolytes",
+      "loinc": ["14682-9", "2951-2", "2823-3", "22664-7", "1963-8", "2075-0", "33914-3", "62238-1", "14933-6", "33037-3", "69405-9"],
+      "names": ["creatinine", "egfr", "sodium", "potassium", "urea", "bicarbonate", "chloride", "anion gap", "urate"]
+    },
+    {
+      "name": "Liver",
+      "loinc": ["6768-6", "1920-8", "1742-6", "2324-2", "14631-6", "1751-7", "10834-0", "2885-2", "14804-9"],
+      "names": ["alp", "ast", "alt", "ggt", "bilirubin", "albumin", "globulin", "total protein", "ld", "ldh"]
+    },
+    {
+      "name": "Lipids",
+      "loinc": ["14647-2", "14927-8", "22748-8", "14646-4", "32309-7", "70204-3"],
+      "names": ["cholesterol", "triglyceride", "ldl", "hdl", "non-hdl", "total/hdl ratio"]
+    },
+    {
+      "name": "Glucose and diabetes",
+      "loinc": ["14749-6", "14771-0", "4548-4", "59261-8", "20448-7"],
+      "names": ["glucose", "hba1c"]
+    },
+    {
+      "name": "Inflammation",
+      "loinc": ["1988-5", "30341-2", "30522-7"],
+      "names": ["crp", "esr", "hs-crp"]
+    },
+    {
+      "name": "Thyroid and hormones",
+      "loinc": ["3016-3", "14920-3", "14928-6", "15081-3", "13967-5", "14913-8", "2991-8", "16135-6", "8098-6", "8099-4", "96559-0", "14688-6"],
+      "names": ["tsh", "free t4", "free t3", "testosterone", "shbg", "prolactin", "dheas"]
+    },
+    {
+      "name": "Immunology and allergy",
+      "loinc": ["2465-3", "2472-9", "2458-8", "19113-0", "2466-1", "2467-9", "2468-7", "2469-5", "8116-6", "8122-4", "24467-3", "54218-3", "9728-7", "14135-8"],
+      "names": ["igg", "igm", "iga", "total ige"]
+    },
+    {
+      "name": "Tumour markers",
+      "loinc": ["2857-1", "10886-0", "2039-6", "1834-1", "10334-1", "24108-3", "19080-1"],
+      "names": ["psa", "free psa", "cea", "afp", "ca125", "ca19-9"]
+    },
+    {
+      "name": "Heart and muscle",
+      "loinc": ["2157-6", "6598-7"],
+      "names": []
+    },
+    {
+      "name": "Clotting",
+      "loinc": ["14979-9", "6301-6"],
+      "names": []
+    },
+    {
+      "name": "Autoimmune antibodies",
+      "loinc": ["42254-3", "53027-9", "5130-0", "17353-4", "17357-5", "53981-7", "14722-3", "8076-2", "8091-1", "53016-2", "53018-8", "8094-5", "8092-9", "31627-3", "11572-5"],
+      "names": []
+    },
+    {
+      "name": "Respiratory infection: swab tests (PCR)",
+      "loinc": ["39528-5", "23826-1", "34645-2", "38917-1", "34487-9", "40982-1", "101219-4", "21363-7", "29257-3", "60254-0", "40988-8", "7993-9", "94500-6"],
+      "names": ["respiratory virus pcr panel"]
+    },
+    {
+      "name": "Infection antibodies (blood)",
+      "loinc": ["69920-7", "29657-4", "29659-0", "24128-1", "85684-9", "30339-6", "30340-4", "31418-7", "43851-5", "43852-3", "17060-5", "17062-1", "17053-0", "35394-6", "35395-3", "91896-1", "46198-8", "21406-4", "69929-8"],
+      "names": ["aspergillus igg", "l. longbeachae (1) igtot", "titre"]
+    },
+    {
+      "name": "Urine",
+      "loinc": ["30391-7", "30405-5"],
+      "names": []
+    },
+    {
+      "name": "Antibiotic sensitivities",
+      "loinc": ["18897-9", "18900-1", "18908-4", "18998-5", "18919-1", "18923-3", "18964-7", "18993-6"],
+      "names": []
+    },
+    {
+      "name": "Vital signs",
+      "loinc": ["85354-9", "29463-7", "8302-2", "39156-5", "8867-4"],
+      "names": ["blood pressure", "body weight", "weight", "height", "bmi", "heart rate"]
+    }
+  ]
+}

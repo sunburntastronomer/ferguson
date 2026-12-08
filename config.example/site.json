@@ -1,0 +1,26 @@
+{
+  "_note": "Words and lists for your own installation. Copy this file to config/site.json and edit it. Anything you leave out keeps its default.",
+  "hostName": "this computer",
+  "offsiteName": "your off-site folder",
+  "backupNote": "Backups run when the backup script is scheduled; see the deployment guide.",
+  "cpapDevice": "your CPAP machine",
+  "oximeterDevice": "your oximeter",
+  "madeBy": [
+    "Ferguson is an open-source project. It was conceived by David O'Driscoll, a patient who wanted his whole record in his own hands, and written with Claude, the AI assistant made by Anthropic."
+  ],
+  "sources": [
+    [
+      "Documents you share",
+      "PDFs and photos sent from the phone or added on Documents to file. Each waits for you to check it before it joins the record."
+    ],
+    [
+      "What you enter",
+      "Anything you add or correct on these screens. Every change is kept with its date and reason, and earlier versions are never thrown away."
+    ],
+    [
+      "Devices",
+      "Daily summaries from Apple Health and nightly CPAP and oximetry data from SleepHQ, when you load them."
+    ]
+  ],
+  "commonProviders": []
+}

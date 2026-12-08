@@ -1,0 +1,448 @@
+import Fastify from 'fastify';
+import fastifyStatic from '@fastify/static';
+import { readFile, writeFile, appendFile, mkdir } from 'node:fs/promises';
+import path from 'node:path';
+import { createHash, randomBytes } from 'node:crypto';
+import { fileURLToPath } from 'node:url';
+import { checkCall, operationOutcome } from './guard.js';
+import { suggestFromPdf } from './suggest.js';
+import { readDocument, status as readerStatus, saveKey, removeKey, keyTail } from './reader.js';
+
+const here = path.dirname(fileURLToPath(import.meta.url));
+const FHIR_BASE = (process.env.FHIR_BASE || 'http://fhir:8080/fhir').replace(/\/$/, '');
+// The address HAPI writes into links (server_address in application.yaml)
+const FHIR_PUBLIC = (process.env.FHIR_PUBLIC_BASE || 'http://localhost:8080/fhir').replace(/\/$/, '');
+const WRITES = process.env.PORTAL_WRITES === 'true';              // saving from the app
+const CONNECTOR_WRITES = process.env.CONNECTOR_WRITES === 'true'; // saving through Claude's connector (phase 3)
+const CONFIG_DIR = process.env.CONFIG_DIR || path.join(here, '..', 'config');
+const DATA_DIR = process.env.DATA_DIR || path.join(here, '..', 'data');
+const PORT = Number(process.env.PORT || 3000);
+
+const app = Fastify({ logger: { level: 'info' }, bodyLimit: 30 * 1024 * 1024, trustProxy: false });
+
+// Keep request bodies raw so they are forwarded byte for byte
+app.removeAllContentTypeParsers();
+app.addContentTypeParser('*', { parseAs: 'buffer' }, (_req, body, done) => done(null, body));
+
+await mkdir(DATA_DIR, { recursive: true });
+async function audit(line) {
+  await appendFile(path.join(DATA_DIR, 'audit.log'), `${new Date().toISOString()}\t${line}\n`);
+}
+
+// Phase 2: requests that arrive through Tailscale Serve must carry an allowed Tailscale login.
+// Serve adds Tailscale-User-Login itself and strips any copy a client sends; it is absent for tagged devices.
+// Requests made on the host itself (localhost) are accepted as before.
+const TAILSCALE_LOGINS = (process.env.TAILSCALE_LOGINS || '').split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+const LOCAL_HOSTS = new Set(['localhost', '127.0.0.1', '[::1]', 'portal']);
+function arrivedRemotely(req) {
+  const host = String(req.headers.host || '').toLowerCase().replace(/:\d+$/, '');
+  return !LOCAL_HOSTS.has(host) || !!req.headers['x-forwarded-for'] || !!req.headers['x-forwarded-host'] || Object.keys(req.headers).some((h) => h.startsWith('tailscale-'));
+}
+app.addHook('onRequest', async (req, reply) => {
+  if (!arrivedRemotely(req)) return;
+  const login = String(req.headers['tailscale-user-login'] || '').toLowerCase();
+  if (login && TAILSCALE_LOGINS.includes(login)) { req.remoteLogin = login; return; }
+  req.log.warn({ host: req.headers.host, login }, 'remote request refused');
+  await audit(`REFUSED-REMOTE\t${req.method}\t${req.url.split('?')[0]}\t${login || 'no login'}`);
+  return reply.code(403).type('text/plain').send('This health portal is private. Sign in to Tailscale as its owner to open it.');
+});
+
+// Health data must not be cached anywhere
+app.addHook('onSend', async (req, reply) => {
+  if (req.url.startsWith('/api') || req.url.startsWith('/fhir')) reply.header('Cache-Control', 'no-store');
+});
+
+app.get('/api/health', async (_req, reply) => {
+  const t0 = Date.now();
+  try {
+    const r = await fetch(`${FHIR_BASE}/metadata?_summary=true`, { signal: AbortSignal.timeout(8000) });
+    const ok = r.ok;
+    const body = ok ? await r.json() : null;
+    return reply.code(ok ? 200 : 502).send({
+      portal: 'ok', fhir: ok ? 'ok' : `HTTP ${r.status}`, fhirVersion: body?.software?.version,
+      ms: Date.now() - t0, writes: WRITES,
+    });
+  } catch (e) {
+    return reply.code(502).send({ portal: 'ok', fhir: 'not answering', error: String(e.message || e), writes: WRITES });
+  }
+});
+
+// Your own file in the config folder wins; otherwise the example shipped with the app is used.
+const EXAMPLE_DIR = path.join(here, '..', 'config.example');
+async function configText(file) {
+  try { return await readFile(path.join(CONFIG_DIR, file), 'utf8'); }
+  catch { return readFile(path.join(EXAMPLE_DIR, file), 'utf8'); }
+}
+
+app.get('/api/config/:name', async (req, reply) => {
+  const allowed = { site: 'site.json', 'optimal-ranges': 'optimal-ranges.json', panels: 'panels.json', illness: 'illness.json', 'test-names': 'test-names.json', 'test-info': 'test-info.json', 'loinc-suggestions': 'loinc-suggestions.json', 'code-suggestions': 'code-suggestions.json' };
+  const file = allowed[req.params.name];
+  if (!file) return reply.code(404).send({ error: 'unknown config' });
+  return reply.type('application/json').send(await configText(file));
+});
+
+async function forward(req, reply, prefix) {
+  const url = new URL(req.url, 'http://portal');
+  const rest = url.pathname.slice(prefix.length).replace(/^\//, '');
+  const seg = rest === '' ? [] : rest.split('/').map(decodeURIComponent);
+  const decision = checkCall(req.method, seg, url.searchParams, { writes: prefix === '/fhir' ? CONNECTOR_WRITES : WRITES });
+  if (!decision.ok) {
+    req.log.warn({ method: req.method, path: url.pathname, reason: decision.reason }, 'refused');
+    if (req.method !== 'GET') await audit(`REFUSED\t${prefix}\t${req.method}\t${url.pathname}\t${decision.reason}`);
+    return reply.code(decision.status).type('application/fhir+json').send(operationOutcome(decision.reason));
+  }
+  if (prefix === '/api/fhir' && req.method === 'PUT' && !req.headers['if-match']) {
+    return reply.code(428).type('application/fhir+json')
+      .send(operationOutcome('Updates must name the version they replace (If-Match)'));
+  }
+
+  const headers = {};
+  for (const h of ['accept', 'content-type', 'if-match', 'if-none-exist', 'prefer']) {
+    if (req.headers[h]) headers[h] = req.headers[h];
+  }
+  if (!headers.accept) headers.accept = 'application/fhir+json';
+  // HAPI reuses search results for a minute; ask for fresh ones so a change shows straight away
+  if (req.method === 'GET') headers['cache-control'] = 'no-cache';
+  const target = `${FHIR_BASE}/${seg.map(encodeURIComponent).join('/')}${url.search}`;
+  const upstream = await fetch(target, {
+    method: req.method,
+    headers,
+    body: ['GET', 'HEAD'].includes(req.method) ? undefined : req.body,
+    // The first validation after HAPI starts loads the AU profiles and can take minutes
+    signal: AbortSignal.timeout(seg.some((s) => s === '$validate') ? 300000 : 120000),
+  });
+
+  // Point links at the portal instead of HAPI
+  const publicBase = `${req.headers['x-forwarded-proto'] === 'https' ? 'https' : 'http'}://${req.headers.host}${prefix}`;
+  const rewrite = (s) => s.split(FHIR_PUBLIC).join(publicBase).split(FHIR_BASE).join(publicBase);
+  let body = await upstream.text();
+  body = rewrite(body);
+  for (const h of ['content-type', 'etag', 'last-modified']) {
+    const v = upstream.headers.get(h);
+    if (v) reply.header(h, v);
+  }
+  for (const h of ['location', 'content-location']) {
+    const v = upstream.headers.get(h);
+    if (v) reply.header(h, rewrite(v));
+  }
+  if (decision.write) {
+    await audit(`${upstream.status}\t${prefix}\t${req.method}\t${url.pathname}\t${upstream.headers.get('location') || ''}`);
+    if (upstream.ok && seg[0] !== 'Provenance') {
+      await recordProvenance(req, prefix, body, upstream.headers.get('location') || upstream.headers.get('content-location') || '').catch((e) => {
+        req.log.error(e, 'provenance failed');
+        return audit(`PROVENANCE-FAILED\t${prefix}\t${req.method}\t${url.pathname}\t${e.message}`);
+      });
+    }
+  }
+  return reply.code(upstream.status).send(body);
+}
+
+let patientRef;
+async function getPatientRef() {
+  if (!patientRef) {
+    const b = await (await fetch(`${FHIR_BASE}/Patient?_count=1&_elements=name`, { headers: { accept: 'application/fhir+json' } })).json();
+    const p = b.entry?.[0]?.resource;
+    if (p) patientRef = { reference: `Patient/${p.id}`, display: p.name?.[0]?.text ?? [p.name?.[0]?.given?.join(' '), p.name?.[0]?.family].filter(Boolean).join(' ') };
+  }
+  return patientRef;
+}
+
+// Every change made through the portal gets a Provenance record: what, when, who, and why if given.
+async function recordProvenance(req, prefix, responseBody, location) {
+  let saved;
+  try { saved = JSON.parse(responseBody); } catch { /* no body returned */ }
+  if (!saved?.id || !saved.resourceType || saved.resourceType === 'OperationOutcome') {
+    // Fall back to the Location header: .../Type/id/_history/version
+    const m = location.match(/([A-Za-z]+)\/([A-Za-z0-9.-]+)\/_history\/([A-Za-z0-9.-]+)$/);
+    if (!m) throw new Error('could not tell what was saved');
+    saved = { resourceType: m[1], id: m[2], meta: { versionId: m[3] } };
+  }
+  const part = (code) => ({ coding: [{ system: 'http://terminology.hl7.org/CodeSystem/provenance-participant-type', code }] });
+  const viaConnector = prefix === '/fhir';
+  const reason = req.headers['x-portal-reason'] ? decodeURIComponent(String(req.headers['x-portal-reason'])).slice(0, 500) : '';
+  const prov = {
+    resourceType: 'Provenance',
+    target: [{ reference: `${saved.resourceType}/${saved.id}`, display: `version ${saved.meta?.versionId ?? '?'}` }],
+    recorded: new Date().toISOString(),
+    activity: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/v3-DataOperation', code: req.method === 'POST' ? 'CREATE' : 'UPDATE' }] },
+    ...(reason ? { reason: [{ text: reason }] } : {}),
+    agent: viaConnector
+      ? [{ type: part('author'), who: { display: 'Claude (FHIR connector)' } }, { type: part('custodian'), who: await getPatientRef() }]
+      : [{ type: part('author'), who: await getPatientRef() }, { type: part('assembler'), who: { display: 'Health portal' } }],
+  };
+  const r = await fetch(`${FHIR_BASE}/Provenance`, {
+    method: 'POST', headers: { 'content-type': 'application/fhir+json', accept: 'application/fhir+json' }, body: JSON.stringify(prov),
+  });
+  if (!r.ok) throw new Error(`Provenance HTTP ${r.status}: ${(await r.text()).slice(0, 300)}`);
+}
+
+// Backup status, read from the log the nightly backup writes (the backups folder is mounted read-only)
+const BACKUP_LOG = process.env.BACKUP_LOG || '/backups/backup.log';
+app.get('/api/status', async () => {
+  let lines = [];
+  try { lines = (await readFile(BACKUP_LOG, 'utf8')).split(/\r?\n/).filter(Boolean); } catch { /* not mounted */ }
+  const parse = (l) => { const [time, result, file, size, detail] = l.split(/\s{2,}/); return { time, result, file, size, detail }; };
+  const last = (pred) => { const l = [...lines].reverse().find(pred); return l ? parse(l) : null; };
+  return {
+    writes: WRITES, connectorWrites: CONNECTOR_WRITES, remote: TAILSCALE_LOGINS.length > 0,
+    backup: { local: last((l) => /\s{2}OK\s{2}/.test(l)), offsite: last((l) => /OK-OFFSITE/.test(l)), lastFailure: last((l) => !/\s{2}OK(-OFFSITE)?\s{2}/.test(l)), entries: lines.length },
+  };
+});
+
+// Data quality list: things noticed while editing that need a deliberate fix (kept in the portal's data folder)
+const QUALITY_FILE = path.join(DATA_DIR, 'quality.json');
+async function readQuality() {
+  try { return JSON.parse(await readFile(QUALITY_FILE, 'utf8')); } catch { return []; }
+}
+app.get('/api/quality', async () => readQuality());
+app.post('/api/quality', async (req, reply) => {
+  let item;
+  try { item = JSON.parse(req.body.toString('utf8')); } catch { return reply.code(400).send({ error: 'bad JSON' }); }
+  if (!/^[A-Za-z]+\/[A-Za-z0-9.-]+$/.test(item?.ref ?? '') || typeof item.kind !== 'string') return reply.code(400).send({ error: 'ref and kind are required' });
+  const list = (await readQuality()).filter((x) => !(x.ref === item.ref && x.kind === item.kind));
+  if (!item.resolved) {
+    list.push({ ref: item.ref, kind: item.kind, title: String(item.title ?? '').slice(0, 200),
+      messages: (item.messages ?? []).slice(0, 20).map((m) => String(m).slice(0, 500)), when: new Date().toISOString() });
+  }
+  await writeFile(QUALITY_FILE, JSON.stringify(list, null, 2));
+  return { count: list.length };
+});
+
+// Inbox: documents shared from the phone (or dropped in on the host) wait here for Import review.
+// Nothing in the inbox is part of the record until it is added on the Import review page.
+const INBOX_DIR = path.join(DATA_DIR, 'inbox');
+const INBOX_FILE = path.join(INBOX_DIR, 'inbox.json');
+await mkdir(INBOX_DIR, { recursive: true });
+async function readInbox() {
+  try { return JSON.parse(await readFile(INBOX_FILE, 'utf8')); } catch { return []; }
+}
+function sniff(buf) {
+  const head = buf.subarray(0, 12);
+  if (head.subarray(0, 5).toString('latin1') === '%PDF-') return ['application/pdf', 'pdf'];
+  if (head[0] === 0xff && head[1] === 0xd8) return ['image/jpeg', 'jpg'];
+  if (head.subarray(1, 4).toString('latin1') === 'PNG') return ['image/png', 'png'];
+  if (head.subarray(4, 8).toString('latin1') === 'ftyp' && /hei[cx]|mif1|heim|heis/.test(head.subarray(8, 12).toString('latin1'))) return ['image/heic', 'heic'];
+  return null;
+}
+// A stored file (PDF or photo) from the record, sent as itself so any browser or phone can show it.
+app.get('/api/file/:id', async (req, reply) => {
+  if (!/^[A-Za-z0-9.-]{1,64}$/.test(req.params.id)) return reply.code(400).send({ error: 'bad id' });
+  const r = await fetch(`${FHIR_BASE}/DocumentReference/${req.params.id}`, { headers: { accept: 'application/fhir+json' } });
+  if (!r.ok) return reply.code(404).send({ error: 'not found' });
+  const doc = await r.json();
+  const a = (doc.content ?? []).map((c) => c.attachment).find((x) => x?.data);
+  if (!a) return reply.code(404).send({ error: 'no file stored' });
+  const type = String(a.contentType || 'application/octet-stream').split(';')[0].trim();
+  if (!/^(application\/pdf|image\/(jpeg|png|heic))$/.test(type)) return reply.code(415).send({ error: 'not a PDF or photo' });
+  return reply.type(type).header('Cache-Control', 'private, no-store')
+    .header('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(a.title || 'document')}`).send(Buffer.from(a.data, 'base64'));
+});
+app.get('/api/inbox', async () => readInbox());
+app.post('/api/inbox', async (req, reply) => {
+  let buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+  const ctype = String(req.headers['content-type'] || '');
+  // A Shortcut set to send JSON puts the file in a field as base64 text: take the first field that holds a file
+  if (/json/i.test(ctype) && buf.length && !sniff(buf)) {
+    try {
+      for (const v of Object.values(JSON.parse(buf.toString('utf8')))) {
+        if (typeof v !== 'string' || v.length < 8) continue;
+        const b = Buffer.from(v, 'base64');
+        if (sniff(b)) { buf = b; break; }
+      }
+    } catch { /* not JSON after all: handled below */ }
+  }
+  let partName = '';
+  // A phone Shortcut set to send a "Form" wraps the file in multipart: take the first file part out of it
+  const bm = /multipart\/form-data;.*boundary=("?)([^";]+)\1/i.exec(ctype);
+  if (bm) {
+    const sep = Buffer.from(`--${bm[2]}`);
+    let at = buf.indexOf(sep);
+    while (at >= 0) {
+      const next = buf.indexOf(sep, at + sep.length);
+      if (next < 0) break;
+      const part = buf.subarray(at + sep.length + 2, next - 2);
+      const split = part.indexOf('\r\n\r\n');
+      if (split > 0) {
+        const head = part.subarray(0, split).toString('latin1');
+        const body = part.subarray(split + 4);
+        if (sniff(body)) { buf = body; partName = /filename="([^"]*)"/i.exec(head)?.[1] ?? ''; break; }
+      }
+      at = next;
+    }
+  }
+  // Tolerate a few stray bytes before a PDF's header
+  const pdfAt = buf.subarray(0, 1024).indexOf('%PDF-');
+  if (pdfAt > 0) buf = buf.subarray(pdfAt);
+  if (!buf.length) {
+    await audit(`INBOX\trefused\tempty\t${ctype}\t${req.remoteLogin || 'local'}`);
+    return reply.code(400).type('text/plain').send('Nothing was received. Share a PDF or a photo.');
+  }
+  const kind = sniff(buf);
+  if (!kind) {
+    // Keep what was sent so the cause can be found; it is not part of the record or the waiting list
+    const rid = `${Date.now().toString(36)}${randomBytes(2).toString('hex')}`;
+    await mkdir(path.join(INBOX_DIR, 'refused'), { recursive: true });
+    await writeFile(path.join(INBOX_DIR, 'refused', `${rid}.bin`), buf.subarray(0, 30 * 1024 * 1024));
+    await audit(`INBOX\trefused\t${rid}\t${ctype}\t${buf.length}\t${buf.subarray(0, 16).toString('hex')}\t${String(req.headers['x-filename'] || '').slice(0, 120)}\t${req.remoteLogin || 'local'}`);
+    return reply.code(415).type('text/plain').send('Only PDFs and photos (JPEG, PNG, HEIC) can be sent here.');
+  }
+  let name = String(req.headers['x-filename'] || '') || partName;
+  try { name = decodeURIComponent(name); } catch { /* keep as sent */ }
+  name = name.replace(/[\u0000-\u001f\/:*?"<>|]/g, ' ').trim().slice(0, 150) || `Shared document.${kind[1]}`;
+  if (!/\.[A-Za-z0-9]{2,5}$/.test(name)) name += `.${kind[1]}`;
+  const sha = createHash('sha256').update(buf).digest('hex');
+  const list = await readInbox();
+  const dup = list.find((x) => x.sha256 === sha);
+  if (dup) return reply.type('text/plain').send(`Already received: ${dup.name}. It is in Import review${dup.status === 'new' ? '' : ` (${dup.status})`}.`);
+  // Read the PDF's own text here on the host and propose a title, date, kind and provider for the filing form
+  let suggest;
+  if (kind[1] === 'pdf') {
+    try {
+      const orgs = await (await fetch(`${FHIR_BASE}/Organization?_count=500&_elements=name`, { headers: { accept: 'application/fhir+json' }, signal: AbortSignal.timeout(8000) })).json();
+      const site = JSON.parse(await configText('site.json').catch(() => '{}'));
+      suggest = await suggestFromPdf(buf, (orgs.entry ?? []).map((e) => e.resource?.name).filter(Boolean), site.commonProviders ?? []);
+    } catch (e) { req.log.warn({ err: String(e) }, 'could not read the PDF for suggestions'); }
+    // Files are always named the same way: the date, then the name of the test or scan
+    if (suggest?.title && suggest.date) name = `${suggest.date ? `${suggest.date} ` : ''}${suggest.title}.pdf`.replace(/[\u0000-\u001f\/:*?"<>|]/g, ' ').slice(0, 150);
+  }
+  const id = `${Date.now().toString(36)}${randomBytes(4).toString('hex')}`;
+  await writeFile(path.join(INBOX_DIR, `${id}.${kind[1]}`), buf);
+  list.push({ id, name, type: kind[0], ext: kind[1], size: buf.length, sha256: sha, received: new Date().toISOString(), via: req.remoteLogin ? 'phone or another device' : 'this computer', status: 'new', ...(suggest ? { suggest } : {}) });
+  await writeFile(INBOX_FILE, JSON.stringify(list, null, 2));
+  await audit(`INBOX\treceived\t${id}\t${kind[0]}\t${buf.length}\t${req.remoteLogin || 'local'}`);
+  // Read it with Claude in the background, so the phone is not kept waiting
+  if ((await readerStatus(DATA_DIR)).ready && kind[1] !== 'heic') readInboxItem(id).catch((e) => req.log.error(e, 'read failed'));
+  return reply.code(201).type('text/plain').send(`Received: ${name} (${Math.max(1, Math.round(buf.length / 1024))} KB). Open Import review in the health portal to check it.`);
+});
+// Reading a waiting document with Claude. The whole document goes to Anthropic's API; what comes back waits for review.
+let testNames = { at: 0, list: [] };
+async function knownTests() {
+  if (Date.now() - testNames.at < 10 * 60 * 1000) return testNames.list;
+  const seen = new Map();
+  let url = `${FHIR_BASE}/Observation?category=laboratory&_elements=code,status&_count=500`;
+  while (url) {
+    const b = await (await fetch(url, { headers: { accept: 'application/fhir+json', 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(60000) })).json();
+    for (const e of b.entry ?? []) {
+      const o = e.resource;
+      const name = o?.code?.text?.trim();
+      if (!name || o.status === 'entered-in-error') continue;
+      if (!seen.has(name.toLowerCase())) seen.set(name.toLowerCase(), name);
+    }
+    // HAPI writes its public address into the link to the next page: swap in the address this container can reach
+    url = b.link?.find((l) => l.relation === 'next')?.url?.split(FHIR_PUBLIC).join(FHIR_BASE) ?? null;
+  }
+  testNames = { at: Date.now(), list: [...seen.values()].sort() };
+  return testNames.list;
+}
+const reading = new Set();
+async function readInboxItem(id) {
+  const first = (await readInbox()).find((x) => x.id === id);
+  if (!first) throw new Error('not found');
+  if (reading.has(id)) throw new Error('This document is already being read.');
+  reading.add(id);
+  let outcome;
+  try {
+    const buf = await readFile(path.join(INBOX_DIR, `${first.id}.${first.ext}`));
+    const { read, usage } = await readDocument({ buf, type: first.type, tests: await knownTests(), dir: DATA_DIR, id });
+    outcome = { read, readUsage: usage, readError: undefined };
+    await audit(`CLAUDE\tread\t${id}\t${usage.model}\t${usage.input} in\t${usage.output} out\tUS$${usage.usd}`);
+  } catch (e) {
+    outcome = { readError: String(e.message || e).slice(0, 300), ...(e.usage ? { readUsage: e.usage } : {}) };
+    await audit(`CLAUDE\tfailed\t${id}\t${outcome.readError}`);
+  } finally { reading.delete(id); }
+  // Take the list again: other documents may have arrived while this one was being read
+  const list = await readInbox();
+  const item = list.find((x) => x.id === id);
+  if (!item) throw new Error('not found');
+  Object.assign(item, outcome);
+  // Files are always named the same way: the date, then the name of the test or scan
+  if (outcome.read?.title && /^\d{4}-\d{2}-\d{2}$/.test(outcome.read.date)) item.name = `${outcome.read.date} ${outcome.read.title}.${item.ext}`.replace(/[\u0000-\u001f\/:*?"<>|]/g, ' ').slice(0, 150);
+  await writeFile(INBOX_FILE, JSON.stringify(list, null, 2));
+  return item;
+}
+app.get('/api/reader', async () => ({ ...(await readerStatus(DATA_DIR)), keyEndsWith: await keyTail(), reading: [...reading] }));
+// The API key box on Settings. The key is written to its file and never sent back, shown or logged.
+app.post('/api/reader/key', async (req, reply) => {
+  // Only this portal's own pages may set or remove the key
+  const origin = String(req.headers.origin || '');
+  if (origin && origin.replace(/^https?:\/\//, '') !== String(req.headers.host || '')) return reply.code(403).send({ error: 'not allowed from another site' });
+  const text = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : '';
+  if (text.length > 1000) return reply.code(400).send({ error: 'That is too long to be an API key.' });
+  try {
+    if (req.headers['x-key-action'] === 'remove') { await removeKey(); await audit(`CLAUDE\tkey removed\t${req.remoteLogin || 'local'}`); return { saved: false }; }
+    const { accepted } = await saveKey(text);
+    await audit(`CLAUDE\tkey saved\t${accepted ? 'accepted by Anthropic' : 'could not be checked'}\t${req.remoteLogin || 'local'}`);
+    return { saved: true, accepted, keyEndsWith: await keyTail() };
+  } catch (e) {
+    const known = /Anthropic API key|admin key|did not accept/.test(e.message);
+    if (!known) req.log.error({ code: e.code }, 'key could not be saved');
+    return reply.code(400).send({ error: known ? e.message : 'The key could not be saved on this computer.' });
+  }
+});
+app.post('/api/inbox/:id/read', async (req, reply) => {
+  if (!(await readerStatus(DATA_DIR)).ready) return reply.code(409).send({ error: 'Reading with Claude is not set up yet: no API key has been saved.' });
+  try { return await readInboxItem(req.params.id); } catch (e) { return reply.code(e.message === 'not found' ? 404 : 409).send({ error: e.message }); }
+});
+app.get('/api/inbox/:id/file', async (req, reply) => {
+  const item = (await readInbox()).find((x) => x.id === req.params.id);
+  if (!item) return reply.code(404).send({ error: 'not found' });
+  const buf = await readFile(path.join(INBOX_DIR, `${item.id}.${item.ext}`));
+  return reply.type(item.type).header('Content-Disposition', `inline; filename*=UTF-8''${encodeURIComponent(item.name)}`).send(buf);
+});
+// Mark a waiting document as added to the record (with the record it became), set aside, or waiting again. Files are kept.
+app.post('/api/inbox/:id', async (req, reply) => {
+  let change;
+  try { change = JSON.parse(req.body.toString('utf8')); } catch { return reply.code(400).send({ error: 'bad JSON' }); }
+  if (!['new', 'filed', 'set-aside'].includes(change?.status)) return reply.code(400).send({ error: 'status must be new, filed or set-aside' });
+  if (change.ref != null && !/^[A-Za-z]+\/[A-Za-z0-9.-]+$/.test(change.ref)) return reply.code(400).send({ error: 'bad ref' });
+  const list = await readInbox();
+  const item = list.find((x) => x.id === req.params.id);
+  if (!item) return reply.code(404).send({ error: 'not found' });
+  item.status = change.status;
+  if (change.ref) item.ref = change.ref;
+  if (typeof change.note === 'string') item.note = change.note.slice(0, 500);
+  item.changed = new Date().toISOString();
+  await writeFile(INBOX_FILE, JSON.stringify(list, null, 2));
+  await audit(`INBOX\t${change.status}\t${item.id}\t${change.ref || ''}`);
+  return item;
+});
+
+for (const prefix of ['/api/fhir', '/fhir']) {
+  app.all(prefix, (req, reply) => forward(req, reply, prefix));
+  app.all(`${prefix}/*`, (req, reply) => forward(req, reply, prefix));
+}
+
+await app.register(fastifyStatic, {
+  root: path.join(here, '..', 'public'),
+  wildcard: false,
+  setHeaders: (res, filePath) => {
+    if (filePath.endsWith('index.html') || filePath.endsWith('sw.js')) res.setHeader('Cache-Control', 'no-cache');
+  },
+});
+// Single-page app: unknown non-API paths get index.html
+app.setNotFoundHandler((req, reply) => {
+  if (req.method === 'GET' && !req.url.startsWith('/api') && !req.url.startsWith('/fhir')) {
+    return reply.sendFile('index.html');
+  }
+  return reply.code(404).send({ error: 'not found' });
+});
+
+await app.listen({ host: '0.0.0.0', port: PORT });
+
+// Warm up validation in the background so the first save isn't the slow one
+(async () => {
+  const sample = JSON.stringify({
+    resourceType: 'Observation', status: 'final', code: { text: 'warm-up' },
+    meta: { profile: ['http://hl7.org.au/fhir/core/StructureDefinition/au-core-diagnosticresult-path'] },
+  });
+  for (let i = 0; i < 20; i++) {
+    try {
+      const t0 = Date.now();
+      const r = await fetch(`${FHIR_BASE}/Observation/$validate`, {
+        method: 'POST', headers: { 'content-type': 'application/fhir+json' }, body: sample, signal: AbortSignal.timeout(600000),
+      });
+      if (r.status < 500) { app.log.info({ ms: Date.now() - t0 }, 'validation warmed up'); return; }
+    } catch { /* HAPI still starting */ }
+    await new Promise((res) => setTimeout(res, 30000));
+  }
+})();

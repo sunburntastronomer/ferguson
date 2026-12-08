@@ -1,0 +1,4 @@
+{
+  "note": "Suggested SNOMED CT codes for conditions and medicines in your record that could not be coded with certainty, shown on Data to check. Empty by default.",
+  "suggestions": []
+}

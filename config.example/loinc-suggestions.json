@@ -1,0 +1,4 @@
+{
+  "_note": "Suggested LOINC codes for tests in your record that have none, shown on Data to check for you to accept, change or skip. Empty by default. Each entry: { name, key, confidence, reason, options: [[code, display], ...] }.",
+  "suggestions": []
+}

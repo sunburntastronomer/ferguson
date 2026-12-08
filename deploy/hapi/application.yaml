@@ -1,0 +1,44 @@
+server:
+  tomcat:
+    relaxed-query-chars: "|"
+
+spring:
+  main:
+    allow-circular-references: true
+  autoconfigure:
+    exclude: org.springframework.boot.elasticsearch.autoconfigure.ElasticsearchRestClientAutoConfiguration
+  flyway:
+    enabled: false
+  datasource:
+    url: jdbc:postgresql://db:5432/hapi
+    username: hapi
+    password: ${DB_PASSWORD}
+    driverClassName: org.postgresql.Driver
+    max-active: 15
+  jpa:
+    properties:
+      hibernate.dialect: ca.uhn.fhir.jpa.model.dialect.HapiFhirPostgresDialect
+      hibernate.search.enabled: false
+      hibernate.hbm2ddl.auto: update
+      hibernate.jdbc.batch_size: 20
+
+hapi:
+  fhir:
+    fhir_version: R4
+    server_address: http://localhost:8080/fhir
+    allow_external_references: true
+    install_transitive_ig_dependencies: true
+    implementationguides:
+      au_base:
+        name: hl7.fhir.au.base
+        version: 6.0.0
+        installMode: STORE_AND_INSTALL
+      au_core:
+        name: hl7.fhir.au.core
+        version: 2.0.0
+        installMode: STORE_AND_INSTALL
+    validation:
+      requests_enabled: true
+      responses_enabled: false
+    allow_multiple_delete: false
+    expunge_enabled: false

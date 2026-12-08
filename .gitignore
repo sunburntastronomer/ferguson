@@ -1,0 +1,11 @@
+node_modules/
+web/dist/
+
+# Your own installation: settings, data, secrets and backups never belong in the repository
+/config/
+deploy/.env
+deploy/data/
+deploy/backups/
+deploy/secrets/
+*.dump
+*.gpg

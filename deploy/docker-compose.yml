@@ -1,0 +1,64 @@
+# Ferguson: FHIR server, its database and the portal. Everything listens on localhost only.
+# Copy .env.example to .env, set DB_PASSWORD, then: docker compose up -d
+name: ferguson
+
+services:
+  fhir:
+    image: hapiproject/hapi:v9.0.0-1
+    container_name: health-fhir
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8080:8080"
+    environment:
+      SPRING_CONFIG_LOCATION: "file:///config/application.yaml"
+      JAVA_TOOL_OPTIONS: "-Xms512m -Xmx2g"
+      DB_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    volumes:
+      - ./hapi:/config:ro
+    mem_limit: 3g
+
+  db:
+    image: postgres:16
+    container_name: health-fhir-db
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: hapi
+      POSTGRES_USER: hapi
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?set DB_PASSWORD in .env}
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hapi -d hapi"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 1g
+
+  portal:
+    build: ..
+    image: health-portal:local
+    container_name: health-portal
+    restart: unless-stopped
+    depends_on:
+      - fhir
+    ports:
+      - "127.0.0.1:8090:3000"
+    environment:
+      FHIR_BASE: http://fhir:8080/fhir
+      FHIR_PUBLIC_BASE: http://localhost:8080/fhir
+      PORTAL_WRITES: ${PORTAL_WRITES:-true}
+      CONNECTOR_WRITES: "false"
+      TAILSCALE_LOGINS: ${TAILSCALE_LOGINS:-}
+      CLAUDE_MONTHLY_CAP_USD: ${CLAUDE_MONTHLY_CAP_USD:-10}
+    volumes:
+      - ../config:/config:ro        # your own settings; anything missing falls back to config.example
+      - ./data:/data                # inbox, audit log, Data to check list
+      - ./backups:/backups:ro       # so Settings can show when the last backup ran
+      - ./secrets:/secrets          # anthropic-api-key.txt, if you use document reading
+    mem_limit: 384m
+
+volumes:
+  pgdata:
