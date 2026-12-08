@@ -1,4 +1,4 @@
-# Ferguson
+# Ferguson - A self-hosted patient health record
 
 **Your own health record, kept on your own computer.**
 
