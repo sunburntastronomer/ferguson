@@ -1,7 +1,7 @@
 /** Words and lists that differ from one installation to the next. Defaults here; your own go in config/site.json. */
 export interface Site {
-  hostName: string;        // what you call the computer Ferguson runs on, such as "Surface"
-  offsiteName: string;     // where the encrypted backup copy goes, such as "OneDrive"
+  hostName: string;        // what you call the computer Ferguson runs on, such as "the family server"
+  offsiteName: string;     // where the encrypted backup copy goes, such as "the NAS"
   backupNote: string;      // one line on when backups run and how long they are kept
   cpapDevice: string;      // such as "ResMed AirSense 11"
   oximeterDevice: string;  // such as "Wellue O2 Ring"
