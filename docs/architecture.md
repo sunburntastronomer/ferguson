@@ -2,15 +2,83 @@
 
 ## The parts
 
+The two diagrams below are component diagrams in the UML style, written in Mermaid so GitHub draws them and anyone can edit them as text. Stereotypes in «guillemets» say what each box is, solid arrows are calls that always happen, and dotted arrows are optional or planned.
+
+**Deployment: what runs where**
+
+```mermaid
+flowchart LR
+  person(["Person<br/>browser or phone"])
+  share(["Phone share sheet"])
+  claude(["Claude connector<br/><i>planned</i>"])
+
+  subgraph host["«node» Host computer, running Docker. Every port is published on 127.0.0.1 only"]
+    direction LR
+    ts["«component»<br/><b>Tailscale Serve</b><br/><i>optional remote access</i>"]
+    importers["«component»<br/><b>Importers</b><br/>Apple Health, SleepHQ"]
+    portal["«component»<br/><b>Portal</b> :8090<br/>web app and guard service"]
+    fhir["«component»<br/><b>HAPI FHIR server</b> :8080<br/>R4, AU Base, AU Core<br/>master copy of the record"]
+    db[("«database»<br/><b>PostgreSQL 16</b>")]
+    backup["«component»<br/><b>Backup scripts</b><br/>pg_dump, GnuPG"]
+    folders[/"«artifact»<br/><b>Host folders</b><br/>config, data, secrets"/]
+    backups[/"«artifact»<br/><b>backups</b><br/>14 nightly dumps"/]
+  end
+
+  anthropic(["«external»<br/>Anthropic API"])
+  offsite(["«external»<br/>Off-site folder"])
+
+  person -- "HTTP on the host" --> portal
+  person -. "HTTPS over the tailnet" .-> ts
+  ts -- "adds Tailscale-User-Login" --> portal
+  share -- "POST /api/inbox" --> portal
+  claude -. "/api/fhir, no delete" .-> portal
+  importers -- "/api/fhir" --> portal
+  portal -- "FHIR REST, allow-listed" --> fhir
+  fhir -- "JDBC" --> db
+  portal --- folders
+  portal -. "one shared document,<br/>only with an API key" .-> anthropic
+  backup -- "pg_dump" --> db
+  backup --> backups
+  portal -- "reads backup log" --> backups
+  backup -. "encrypted copy" .-> offsite
 ```
- phone ──(Tailscale Serve, optional)──┐
-                                      ▼
- browser ──► portal :8090 ──guard──► HAPI FHIR :8080 ──► PostgreSQL
-              │  React app             R4, AU Base + AU Core
-              │  Fastify service
-              ├─ config/      your settings (JSON, read live)
-              ├─ data/        inbox, audit log, Data to check list
-              └─ secrets/     optional Anthropic API key
+
+**Inside the portal**
+
+```mermaid
+flowchart LR
+  web["«component»<br/><b>Web app</b><br/>React, TypeScript, ECharts<br/>runs in the browser"]
+
+  subgraph svc["«component» Portal service (Node.js, Fastify)"]
+    direction TB
+    guard["«component»<br/><b>FHIR guard</b><br/>allow-list of record types,<br/>never DELETE"]
+    prov["«component»<br/><b>Provenance and audit</b><br/>a reason for every write"]
+    files["«component»<br/><b>File service</b><br/>stored PDFs and images"]
+    inbox["«component»<br/><b>Inbox</b><br/>shared documents wait here;<br/>PDF text suggests title and date"]
+    reader["«component»<br/><b>Document reader</b><br/><i>optional, monthly spending cap</i>"]
+    cfg["«component»<br/><b>Settings and status</b>"]
+  end
+
+  fhir["«component»<br/><b>HAPI FHIR server</b>"]
+  anthropic(["«external»<br/>Anthropic API"])
+  config[/"config/"/]
+  data[/"data/<br/>inbox, audit log"/]
+  secrets[/"secrets/<br/>API key"/]
+
+  web -- "/api/fhir" --> guard
+  web -- "/api/file" --> files
+  web -- "/api/inbox" --> inbox
+  web -- "/api/config<br/>/api/status" --> cfg
+  guard -- "writes" --> prov
+  guard -- "FHIR REST" --> fhir
+  prov -- "Provenance" --> fhir
+  prov -- "audit line" --> data
+  files -- "DocumentReference" --> fhir
+  inbox --> data
+  inbox -- "if asked" --> reader
+  reader --> secrets
+  reader -. "HTTPS" .-> anthropic
+  cfg --> config
 ```
 
 All three run as Docker containers on one computer and publish their ports on `127.0.0.1` only.
