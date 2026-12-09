@@ -8,6 +8,10 @@ It is named for Dr Tom Ferguson (1943 to 2006), who coined the word *e-patient* 
 
 Ferguson is a record and a set of charts. **It is not medical advice and not a medical device.**
 
+![The Home screen, showing a made-up patient](docs/screens/home.png)
+
+*Made-up data. There is a picture of every screen in the [feature guide](docs/features.md).*
+
 ## What it does
 
 - **Pathology results** grouped into panels, with a trend chart for every test, lab ranges, and optional evidence-based bands that you define.
@@ -46,6 +50,18 @@ docker compose up -d
 ```
 
 Open http://localhost:8090. The full walk-through, including creating your patient record, backups and phone access, is in [docs/setup.md](docs/setup.md). Settings are described in [docs/configuration.md](docs/configuration.md).
+
+## Try it with made-up data
+
+To look around before installing anything properly, start the demo. It holds one invented patient in memory, needs no database, cannot save anything and forgets everything when stopped.
+
+```sh
+git clone <this repository>
+cd ferguson
+docker compose -f demo/docker-compose.yml up --build
+```
+
+Open http://localhost:8091. The patient is built by `demo/seed.mjs`, and `demo/screenshots.mjs` retakes the pictures in the feature guide. Never put a real record in the demo: it has none of the safeguards of the real FHIR server.
 
 ## Things to know before you rely on it
 

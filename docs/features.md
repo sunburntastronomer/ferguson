@@ -2,49 +2,89 @@
 
 What each screen does. The menu is on the left; on a phone it is behind the menu button.
 
+The pictures show a made-up patient, "Alex Example". Every name, date and value in them is invented. You can open the same demo yourself: see [Try it with made-up data](../README.md#try-it-with-made-up-data).
+
 ## Home
 A summary of the record, with links into each part of it.
+
+![Home](screens/home.png)
+
+<img src="screens/phone-home.png" alt="Home on a phone" width="300">
 
 ## Pathology results
 Every test, grouped into panels (iron studies, full blood count and so on), with the latest value, the lab's range and a small trend line. Results outside the range are red. Select tests to chart them together.
 
 **A test's page** shows a chart over time with the lab range, or your own evidence-based bands if you have set them. Results still to be checked against their PDF are drawn as hollow diamonds. Below the chart are all values, each with its lab, its report and its PDF. "About" gives a plain-language description of the test.
 
+![Pathology results](screens/pathology-results.png)
+
+![A test's page, with its chart](screens/trend.png)
+
 ## Genomic tests
 Genomic results are kept apart from pathology. For a pharmacogenomic report, the list shows one row per gene: the genotype, what it means, and the medicines the report flags (red for "consider alternatives", amber for "use with caution"). A panel at the top checks the medicines you take now against the report. Each gene's page shows what was tested and the report's full prescribing guidance with its references.
+
+![Genomic tests](screens/genomic-tests.png)
+
+![A gene's page](screens/gene.png)
 
 ## Diagnostic imaging
 Scans and other reports, newest first, each with the report text and the original PDF.
 
+![Diagnostic imaging](screens/diagnostic-imaging.png)
+
+![A report's page](screens/report.png)
+
 ## Observations
 Measurements that are not lab tests, such as blood pressure taken at a visit.
+
+![Observations](screens/observations.png)
 
 ## Activity, sleep and vitals
 Charts of resting heart rate, heart rate variability, sleep, blood oxygen, steps, weight and blood pressure from Apple Health; ECG recordings; and CPAP and overnight oximetry nights from SleepHQ, with every change of pressure marked.
 
+![Activity, sleep and vitals](screens/activity.png)
+
+![CPAP charts](screens/activity-cpap.png)
+
 ## Care plan
 Each current condition beside what is being done about it: medicines, devices, or the approach you have chosen.
+
+![Care plan](screens/care-plan.png)
 
 ## Medications
 What you take now, in the order you choose; planned and stopped medicines; a chart of prescription history; and every script and pharmacy supply grouped by medicine. Medicines covered by a pharmacogenomic report carry a badge.
 
+![Medications](screens/medications.png)
+
 ## Timeline of visits
 Consultations, letters and procedures in date order, searchable.
+
+![Timeline of visits](screens/timeline.png)
 
 ## Illness heatmap
 A calendar of weeks in which you were prescribed, for example, antibiotics or oral steroids, to show patterns over years.
 
+![Illness heatmap](screens/illness-heatmap.png)
+
 ## Conditions and history
 Conditions with their status and who diagnosed them, immunisations, allergies, procedures and family history.
+
+![Conditions and history](screens/conditions.png)
 
 ## Doctors and clinics
 Everyone named in the record, with what they are linked to.
 
+![Doctors and clinics](screens/doctors-and-clinics.png)
+
 ## Documents to file
 Documents waiting to join the record. Each shows a suggested title, date, kind and provider read from the PDF. You can have it read by Claude into draft results, check them side by side with the PDF, and file it against a new or existing record. A document that matches an existing record updates it instead of making a duplicate.
 
+![Documents to file](screens/documents-to-file.png)
+
 ## Data to check
 Everything that needs your decision, in collapsed sections with a count: questions raised while loading documents, conditions with no status, possible duplicates, suggested codes to accept or skip, records that fail their profile, and records read from a document that are still to be checked against it.
+
+![Data to check](screens/data-to-check.png)
 
 ## Editing and history
 Any result, medicine, condition, immunisation, visit or report can be opened and edited, including its LOINC code. Every save is checked against the record's profile, asks for an optional reason, and adds a version. Earlier versions are listed beside the form and can be restored. "Mark as entered in error" hides a record without destroying it.
@@ -55,8 +95,14 @@ A PDF or photo can be attached to any record and opens inside the app. Results f
 ## Search
 Searches results, reports, medicines, conditions and documents together.
 
+![Search](screens/search.png)
+
 ## Settings
 Whether saving is on, when the last backups ran, the Claude document-reading key and this month's use.
 
+![Settings](screens/settings.png)
+
 ## About Ferguson
 Where the name comes from, where your data comes from and is kept, and the software and standards it is built on.
+
+![About Ferguson](screens/about.png)

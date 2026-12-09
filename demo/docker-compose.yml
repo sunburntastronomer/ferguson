@@ -1,0 +1,18 @@
+# Try Ferguson with a made-up patient: no HAPI, no database, nothing real.
+#   docker compose -f demo/docker-compose.yml up --build
+# then open http://localhost:8091. The demo is read-only and forgets everything when stopped.
+name: ferguson-demo
+services:
+  demo-fhir:
+    image: node:24-alpine
+    command: node /demo/mock-fhir.mjs
+    volumes: ["./:/demo:ro"]
+    mem_limit: 512m
+  portal:
+    build: ..
+    environment:
+      FHIR_BASE: http://demo-fhir:8080/fhir
+      FHIR_PUBLIC_BASE: http://localhost:8091/api/fhir
+    ports: ["127.0.0.1:8091:3000"]
+    depends_on: [demo-fhir]
+    mem_limit: 384m
