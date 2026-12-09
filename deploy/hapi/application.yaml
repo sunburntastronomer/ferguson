@@ -37,6 +37,12 @@ hapi:
         name: hl7.fhir.au.core
         version: 2.0.0
         installMode: STORE_AND_INSTALL
+      # Lets the Patient summary page check its document against the AU Patient Summary profiles.
+      # Brings in its dependencies too (IPS 2.0.1 and others), so the first start after adding it is slower.
+      au_ps:
+        name: hl7.fhir.au.ps
+        version: 1.0.0
+        installMode: STORE_AND_INSTALL
     validation:
       requests_enabled: true
       responses_enabled: false

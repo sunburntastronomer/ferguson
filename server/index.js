@@ -2,11 +2,13 @@ import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { readFile, writeFile, appendFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { createHash, randomBytes } from 'node:crypto';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { checkCall, operationOutcome } from './guard.js';
 import { suggestFromPdf } from './suggest.js';
 import { readDocument, status as readerStatus, saveKey, removeKey, keyTail } from './reader.js';
+import { gather, assemble, notesFor, fileName } from './summary.js';
+import { renderPdf } from './summary-pdf.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const FHIR_BASE = (process.env.FHIR_BASE || 'http://fhir:8080/fhir').replace(/\/$/, '');
@@ -405,6 +407,98 @@ app.post('/api/inbox/:id', async (req, reply) => {
   await writeFile(INBOX_FILE, JSON.stringify(list, null, 2));
   await audit(`INBOX\t${change.status}\t${item.id}\t${change.ref || ''}`);
   return item;
+});
+
+// Australian Patient Summary (AU PS): built on request from the record, never stored.
+// The page asks for a fresh one; the PDF and FHIR downloads that follow reuse it, so all three are the same document.
+const summaryReader = {
+  async search(type, params = {}) {
+    let url = `${FHIR_BASE}/${type}?${new URLSearchParams({ _count: '500', ...params })}`;
+    const out = [];
+    while (url) {
+      const r = await fetch(url, { headers: { accept: 'application/fhir+json', 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(120000) });
+      if (!r.ok) throw new Error(`The FHIR server answered HTTP ${r.status} when asked for ${type}`);
+      const b = await r.json();
+      for (const e of b.entry ?? []) if (e.resource?.resourceType === type) out.push(e.resource);
+      // HAPI writes its public address into the link to the next page: swap in the address this container can reach
+      url = b.link?.find((l) => l.relation === 'next')?.url?.split(FHIR_PUBLIC).join(FHIR_BASE) ?? null;
+    }
+    return out;
+  },
+  async read(type, id) {
+    const r = await fetch(`${FHIR_BASE}/${type}/${encodeURIComponent(id)}`, { headers: { accept: 'application/fhir+json' }, signal: AbortSignal.timeout(30000) });
+    return r.ok ? r.json() : null;
+  },
+};
+let lastSummary = null;
+async function currentSummary(fresh) {
+  if (!fresh && lastSummary && Date.now() - lastSummary.at < 15 * 60 * 1000) return lastSummary;
+  const g = await gather(summaryReader);
+  const site = JSON.parse(await configText('site.json').catch(() => '{}'));
+  lastSummary = { at: Date.now(), ...assemble(g, { uuid: randomUUID, timeZone: site.timeZone || undefined }), notes: notesFor(g) };
+  return lastSummary;
+}
+async function summaryOr500(req, reply, fresh) {
+  try { return await currentSummary(fresh); } catch (e) {
+    req.log.error(e, 'summary failed');
+    reply.code(e.message.startsWith('There is no patient') ? 409 : 502).send({ error: e.message });
+    return null;
+  }
+}
+const disposition = (kind, name) => `${kind}; filename*=UTF-8''${encodeURIComponent(name)}`;
+// The page: the document plus notes on how it was made
+app.get('/api/summary/view', async (req, reply) => {
+  const s = await summaryOr500(req, reply, req.query.fresh === '1');
+  if (!s) return reply;
+  await audit(`SUMMARY\tview\t${req.remoteLogin || 'local'}`);
+  return { bundle: s.bundle, view: s.view, notes: s.notes, files: { json: fileName(s.view, 'json'), pdf: fileName(s.view, 'pdf') } };
+});
+// The FHIR document Bundle, to import into another system
+app.get('/api/summary/fhir', async (req, reply) => {
+  const s = await summaryOr500(req, reply, false);
+  if (!s) return reply;
+  await audit(`SUMMARY\tfhir\t${req.remoteLogin || 'local'}`);
+  return reply.type('application/fhir+json').header('Content-Disposition', disposition(req.query.download === '1' ? 'attachment' : 'inline', fileName(s.view, 'json')))
+    .send(JSON.stringify(s.bundle, null, 2));
+});
+app.get('/api/summary/pdf', async (req, reply) => {
+  const s = await summaryOr500(req, reply, false);
+  if (!s) return reply;
+  await audit(`SUMMARY\tpdf\t${req.remoteLogin || 'local'}`);
+  return reply.type('application/pdf').header('Content-Disposition', disposition(req.query.download === '1' ? 'attachment' : 'inline', fileName(s.view, 'pdf')))
+    .send(await renderPdf(s.view));
+});
+// Check the document against the AU PS profiles on the FHIR server. Nothing is saved.
+app.post('/api/summary/check', async (req, reply) => {
+  const s = await summaryOr500(req, reply, false);
+  if (!s) return reply;
+  let oo;
+  try {
+    const r = await fetch(`${FHIR_BASE}/Bundle/$validate`, {
+      method: 'POST', headers: { 'content-type': 'application/fhir+json', accept: 'application/fhir+json' }, body: JSON.stringify(s.bundle),
+      signal: AbortSignal.timeout(300000), // the first check after HAPI starts loads the profiles and can take minutes
+    });
+    oo = await r.json();
+  } catch (e) {
+    return reply.code(502).send({ error: `The FHIR server didn't answer the check: ${e.message}` });
+  }
+  if (!Array.isArray(oo?.issue)) return reply.code(502).send({ error: 'The FHIR server gave no answer to the check.' });
+  const seen = new Set();
+  const issues = [];
+  for (const i of oo.issue) {
+    const text = i.diagnostics ?? i.details?.text ?? '';
+    const where = i.expression?.[0] ?? i.location?.[0] ?? '';
+    const k = `${i.severity}|${where}|${text}`;
+    if (seen.has(k)) continue;
+    seen.add(k);
+    const n = /^Bundle\.entry\[(\d+)\]/.exec(where)?.[1];
+    const entry = n != null ? s.bundle.entry[Number(n)]?.resource : undefined;
+    issues.push({ severity: i.severity, text, where: where.replace(/^Bundle\.entry\[\d+\]\.resource/, entry?.resourceType ?? 'Bundle'),
+      ref: n != null ? s.sources[Number(n)] : null });
+  }
+  const unknownProfile = issues.some((i) => /au-ps-/.test(i.text) && /unknown|not been checked|could not be (found|resolved)|unable to (find|resolve)/i.test(i.text));
+  await audit(`SUMMARY\tcheck\t${issues.filter((i) => ['error', 'fatal'].includes(i.severity)).length} errors\t${req.remoteLogin || 'local'}`);
+  return { profilesInstalled: !unknownProfile, issues };
 });
 
 for (const prefix of ['/api/fhir', '/fhir']) {

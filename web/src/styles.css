@@ -246,3 +246,20 @@ a.gx-badge { text-decoration: none; }
 .gx-guidance.mine { background: #fffbeb; border-radius: 8px; padding: 10px 12px; }
 .gx-you { font-weight: 700; color: #92400e; margin: 0 0 4px; }
 iframe.pdf.tall { height: calc(100vh - 170px); }
+
+/* Patient summary */
+.summary-actions { display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr)); gap: 14px; margin: 12px 0 4px; }
+.summary-actions .btn { margin-top: 6px; }
+.summary-notes { margin: 12px 0 0; padding-left: 18px; color: var(--muted); }
+.summary-json { max-height: 480px; overflow: auto; }
+.summary-doc { max-width: 980px; }
+.summary-doc > div:first-child p:first-child b { font-size: 1.3rem; color: var(--accent); }
+.summary-doc section { margin-top: 18px; }
+.summary-narrative table { width: 100%; border-collapse: collapse; margin: 4px 0 10px; }
+.summary-narrative th { text-align: left; font-weight: 500; color: var(--muted); font-size: 12px; padding: 4px 8px; border-bottom: 1px solid var(--line); }
+.summary-narrative td { padding: 6px 8px; border-bottom: 1px solid #f1f5f9; vertical-align: top; }
+.summary-narrative p b { color: var(--muted); font-size: 13px; }
+@media (max-width: 700px) {
+  .summary-narrative { overflow-x: auto; }
+  .summary-narrative table { font-size: 13px; }
+}

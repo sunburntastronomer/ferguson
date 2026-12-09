@@ -1,0 +1,469 @@
+// Australian Patient Summary (AU PS 1.0.0, https://hl7.org.au/fhir/ps) built from the record.
+//
+// gather() reads what the summary needs from the FHIR server and picks the entries for each section.
+// assemble() turns that into a FHIR document Bundle: a Composition with a narrative for every section,
+// followed by every resource it points at. It also returns a plain "view" of the same content,
+// which the PDF is drawn from, so the PDF and the FHIR document always say the same thing.
+//
+// Rules followed (AU PS general requirements):
+// - Problems, Allergies and Medications are always present. With nothing recorded they carry
+//   emptyReason "unavailable", never "no known ...", which only the person can assert.
+// - Other sections are left out when there is nothing to put in them.
+// - Nothing still marked "to check" (needs-review) and nothing entered in error goes in.
+// - References that do not resolve inside the document keep only their display text.
+// - Ferguson's own bookkeeping (urn:x- extensions and identifiers, tags, versions) is taken out.
+
+const PS = 'http://hl7.org.au/fhir/ps/StructureDefinition/';
+export const BUNDLE_PROFILE = `${PS}au-ps-bundle`;
+const PROFILE = {
+  Patient: `${PS}au-ps-patient`, Condition: `${PS}au-ps-condition`, AllergyIntolerance: `${PS}au-ps-allergyintolerance`,
+  MedicationStatement: `${PS}au-ps-medicationstatement`, Medication: `${PS}au-ps-medication`, Immunization: `${PS}au-ps-immunization`,
+  Procedure: `${PS}au-ps-procedure`, Practitioner: `${PS}au-ps-practitioner`, PractitionerRole: `${PS}au-ps-practitionerrole`,
+  Organization: `${PS}au-ps-organization`, RelatedPerson: `${PS}au-ps-relatedperson`,
+  DiagnosticReport: 'http://hl7.org/fhir/uv/ips/StructureDefinition/DiagnosticReport-uv-ips',
+};
+const LAB_PROFILE = `${PS}au-ps-diagnosticresult-path`;
+const VITALS_PROFILE = 'http://hl7.org/fhir/StructureDefinition/vitalsigns';
+
+const LOINC = 'http://loinc.org';
+const GE = 'http://terminology.hl7.org/CodeSystem/v2-0074|GE';
+const GX = 'urn:x-health-portal:genomics';
+const ORDER_URL = 'urn:x-health-portal:display-order';
+const DEVICE_TAGS = 'urn:x-health-portal:source|apple-health,urn:x-health-portal:source|sleephq';
+const FERGUSON_ID = 'urn:x-ferguson:patient';
+
+/** How far back results and measurements go. */
+export const RESULTS_MONTHS = 24;
+export const VITALS_MONTHS = 12;
+
+// Vital signs that belong in the summary, by LOINC code, in the order shown
+const VITALS = [
+  ['85354-9', 'Blood pressure'], ['8867-4', 'Heart rate'], ['9279-1', 'Breathing rate'], ['59408-5', 'Oxygen saturation'], ['2708-6', 'Oxygen saturation'],
+  ['8310-5', 'Body temperature'], ['8302-2', 'Height'], ['29463-7', 'Weight'], ['39156-5', 'Body mass index'], ['8280-0', 'Waist circumference'],
+];
+
+// Section codes and titles from the AU PS Composition profile
+export const SECTIONS = {
+  problems: ['11450-4', 'Problem list - Reported', 'Problems'],
+  allergies: ['48765-2', 'Allergies and adverse reactions Document', 'Allergies and intolerances'],
+  medications: ['10160-0', 'History of Medication use Narrative', 'Medicines'],
+  immunizations: ['11369-6', 'History of Immunization Narrative', 'Immunisations'],
+  results: ['30954-2', 'Relevant diagnostic tests/laboratory data Narrative', 'Results'],
+  procedures: ['47519-4', 'History of Procedures Document', 'Procedures'],
+  vitals: ['8716-3', 'Vital signs', 'Vital signs'],
+  plans: ['18776-5', 'Plan of care note', 'Plan of care'],
+  past: ['11348-0', 'History of Past illness Narrative', 'Past problems'],
+};
+const REQUIRED = ['problems', 'allergies', 'medications'];
+
+// ---------- small readers ----------
+const has = (codings, system, code) => (codings ?? []).some((c) => c.system === system && c.code === code);
+const codeOf = (cc) => cc?.coding?.[0]?.code;
+export const textOf = (cc) => cc?.text?.trim() || cc?.coding?.find((c) => c.display)?.display || cc?.coding?.[0]?.code || '';
+const isDraft = (r) => !!r.meta?.tag?.some((t) => t.code === 'needs-review');
+const verifiedWrong = (r) => ['entered-in-error', 'refuted'].includes(codeOf(r.verificationStatus));
+const clinical = (r) => codeOf(r.clinicalStatus);
+const STATUS = { active: 'Active', recurrence: 'Recurrence', relapse: 'Relapse', inactive: 'Inactive', remission: 'In remission', resolved: 'Resolved' };
+const statusText = (r) => STATUS[clinical(r)] ?? clinical(r) ?? 'Not recorded';
+const obsDate = (o) => o.effectiveDateTime ?? o.effectivePeriod?.start ?? o.effectiveInstant ?? o.issued ?? '';
+const reportDate = (r) => r.effectiveDateTime ?? r.effectivePeriod?.start ?? r.issued ?? '';
+const byDateDesc = (get) => (a, b) => String(get(b)).localeCompare(String(get(a)));
+const orderOf = (s) => s.extension?.find((e) => e.url === ORDER_URL)?.valueInteger || 9999;
+const medName = (s) => s.medicationCodeableConcept?.text || s.medicationReference?.display || textOf(s.medicationCodeableConcept) || 'Unnamed medicine';
+const refText = (refs) => (refs ?? []).map((r) => r.display).filter(Boolean).join(', ');
+const notes = (r) => (r.note ?? []).map((n) => n.text).filter(Boolean).join(' ');
+const isDevice = (o) => !!o.meta?.tag?.some((t) => t.system === 'urn:x-health-portal:source');
+const resultOk = (o) => ['final', 'amended', 'corrected'].includes(o.status) && !isDraft(o);
+function monthsBefore(now, months) {
+  const d = new Date(now);
+  d.setUTCMonth(d.getUTCMonth() - months);
+  return d.toISOString().slice(0, 10);
+}
+
+/** 12 Apr 1968, Apr 1968 or 1968, as the date has it. */
+export function fmtDate(d) {
+  if (!d) return '';
+  const [y, m, day] = String(d).slice(0, 10).split('-');
+  if (!m) return y;
+  const mon = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(m) - 1];
+  return day ? `${Number(day)} ${mon} ${y}` : `${mon} ${y}`;
+}
+const num = (v) => (typeof v === 'number' ? String(v) : '');
+const qty = (q) => (q && q.value != null ? `${num(q.value)}${q.unit ? ` ${q.unit}` : ''}` : '');
+export function valueOf(o) {
+  if (o.valueQuantity) return `${o.valueQuantity.comparator ?? ''}${qty(o.valueQuantity)}`;
+  if (o.valueString != null) return o.valueString;
+  if (o.valueCodeableConcept) return textOf(o.valueCodeableConcept);
+  if (o.valueBoolean != null) return o.valueBoolean ? 'Yes' : 'No';
+  if (o.valueInteger != null) return String(o.valueInteger);
+  const sys = o.component?.find((c) => has(c.code?.coding, LOINC, '8480-6'))?.valueQuantity;
+  const dia = o.component?.find((c) => has(c.code?.coding, LOINC, '8462-4'))?.valueQuantity;
+  if (sys && dia) return `${num(sys.value)}/${num(dia.value)} ${sys.unit ?? 'mmHg'}`;
+  if (o.dataAbsentReason) return `Not available (${textOf(o.dataAbsentReason)})`;
+  return '';
+}
+function rangeOf(o) {
+  const r = o.referenceRange?.[0];
+  if (!r) return '';
+  if (r.text) return r.text;
+  const lo = r.low?.value, hi = r.high?.value, unit = r.low?.unit ?? r.high?.unit ?? '';
+  if (lo != null && hi != null) return `${lo} to ${hi}${unit ? ` ${unit}` : ''}`;
+  if (lo != null) return `${lo} or more${unit ? ` ${unit}` : ''}`;
+  if (hi != null) return `${hi} or less${unit ? ` ${unit}` : ''}`;
+  return '';
+}
+function flagOf(o) {
+  const i = o.interpretation?.[0];
+  const code = codeOf(i);
+  const words = { H: 'High', HH: 'Very high', L: 'Low', LL: 'Very low', A: 'Abnormal', AA: 'Very abnormal', N: '' };
+  if (code && code in words) return words[code];
+  if (i?.text) return i.text;
+  const v = o.valueQuantity?.value, r = o.referenceRange?.[0];
+  if (typeof v !== 'number' || !r) return '';
+  if (r.low?.value != null && v < r.low.value) return 'Low';
+  if (r.high?.value != null && v > r.high.value) return 'High';
+  return '';
+}
+const testKey = (o) => o.code?.coding?.find((c) => c.system === LOINC)?.code ?? textOf(o.code).toLowerCase();
+
+// ---------- gathering ----------
+
+/**
+ * Read the record and pick each section's entries.
+ * @param {{ search: (type: string, params?: Record<string,string>) => Promise<any[]>, read: (type: string, id: string) => Promise<any|null> }} fhir
+ * @param {{ now?: number }} [opts]
+ */
+export async function gather(fhir, { now = Date.now() } = {}) {
+  const resultsFrom = monthsBefore(now, RESULTS_MONTHS), vitalsFrom = monthsBefore(now, VITALS_MONTHS);
+  const [patients, conditions, allergies, statements, immunizations, procedures, plans, labs, genomic, reports, vitals] = await Promise.all([
+    fhir.search('Patient', { _count: '1' }),
+    fhir.search('Condition'),
+    fhir.search('AllergyIntolerance'),
+    fhir.search('MedicationStatement'),
+    fhir.search('Immunization'),
+    fhir.search('Procedure'),
+    fhir.search('CarePlan'),
+    fhir.search('Observation', { category: 'laboratory', 'category:not': GE, '_tag:not': DEVICE_TAGS, date: `ge${resultsFrom}` }),
+    fhir.search('Observation', { category: GE }),
+    fhir.search('DiagnosticReport', { date: `ge${resultsFrom}` }),
+    fhir.search('Observation', { category: 'vital-signs', date: `ge${vitalsFrom}` }),
+  ]);
+  const patient = patients[0];
+  if (!patient) throw new Error('There is no patient record yet, so there is nothing to summarise.');
+  const left = { drafts: 0, noStatus: 0 };
+  const keep = (r) => { if (isDraft(r)) { left.drafts++; return false; } return true; };
+
+  const liveConditions = conditions.filter((c) => !verifiedWrong(c) && keep(c));
+  const problems = liveConditions.filter((c) => ['active', 'recurrence', 'relapse', undefined].includes(clinical(c)))
+    .sort(byDateDesc((c) => c.onsetDateTime ?? c.onsetPeriod?.start ?? c.recordedDate ?? ''));
+  left.noStatus = problems.filter((c) => !clinical(c)).length;
+  const past = liveConditions.filter((c) => ['inactive', 'remission', 'resolved'].includes(clinical(c)))
+    .sort(byDateDesc((c) => c.abatementDateTime ?? c.onsetDateTime ?? c.recordedDate ?? ''));
+
+  const sections = {
+    problems,
+    allergies: allergies.filter((a) => !verifiedWrong(a) && !['inactive', 'resolved'].includes(clinical(a)) && keep(a)),
+    medications: statements.filter((s) => s.status === 'active' && keep(s)).sort((a, b) => orderOf(a) - orderOf(b) || medName(a).localeCompare(medName(b))),
+    immunizations: immunizations.filter((i) => i.status === 'completed' && keep(i)).sort(byDateDesc((i) => i.occurrenceDateTime ?? i.occurrenceString ?? '')),
+    results: [],
+    procedures: procedures.filter((p) => !['entered-in-error', 'not-done'].includes(p.status) && keep(p))
+      .sort(byDateDesc((p) => p.performedDateTime ?? p.performedPeriod?.start ?? p.performedString ?? '')),
+    vitals: [],
+    plans: plans.filter((p) => p.status === 'active' && keep(p)),
+    past,
+  };
+
+  // Results: the latest result of each test in the period, then genomic results, then written reports
+  const latest = new Map();
+  for (const o of labs) {
+    if (!resultOk(o)) { if (isDraft(o)) left.drafts++; continue; }
+    if (!valueOf(o) && !o.component) continue;
+    const k = testKey(o);
+    if (!latest.has(k) || obsDate(o) > obsDate(latest.get(k))) latest.set(k, o);
+  }
+  const labLatest = [...latest.values()].sort((a, b) => textOf(a.code).localeCompare(textOf(b.code)));
+  const genes = genomic.filter((o) => resultOk(o) && has(o.code?.coding, GX, 'gene-result')).sort((a, b) => textOf(a.code).localeCompare(textOf(b.code)));
+  const guidance = genomic.filter((o) => resultOk(o) && has(o.code?.coding, GX, 'medicine-guidance'));
+  const written = reports.filter((r) => ['final', 'amended', 'corrected'].includes(r.status) && !isDraft(r)
+    && !(r.category ?? []).some((c) => (c.coding ?? []).some((x) => ['LAB', 'GE'].includes(x.code)))).sort(byDateDesc(reportDate));
+  sections.results = [...labLatest, ...genes, ...guidance, ...written];
+
+  // Vital signs: the latest of each kind, preferring one taken at a visit over a home device's
+  const best = new Map();
+  for (const o of vitals) {
+    const v = VITALS.find(([code]) => has(o.code?.coding, LOINC, code));
+    if (!v || !resultOk(o) || !valueOf(o)) continue;
+    const cur = best.get(v[1]);
+    const better = !cur || (isDevice(cur) && !isDevice(o)) || (isDevice(cur) === isDevice(o) && obsDate(o) > obsDate(cur));
+    if (better) best.set(v[1], o);
+  }
+  sections.vitals = VITALS.map(([, name]) => name).filter((n, i, all) => all.indexOf(n) === i).map((n) => best.get(n)).filter(Boolean);
+
+  // Everything those entries point at that a reader needs: who, where, which medicine
+  const support = new Map();
+  const wanted = new Set(['Practitioner', 'PractitionerRole', 'Organization', 'Medication', 'RelatedPerson']);
+  const inDoc = new Set([`Patient/${patient.id}`, ...Object.values(sections).flat().map((r) => `${r.resourceType}/${r.id}`)]);
+  let queue = [patient, ...Object.values(sections).flat()];
+  for (let depth = 0; depth < 3 && queue.length; depth++) {
+    const refs = new Set();
+    for (const r of queue) for (const ref of refsIn(r)) if (wanted.has(ref.split('/')[0]) && !inDoc.has(ref) && !support.has(ref)) refs.add(ref);
+    const found = await Promise.all([...refs].map((ref) => fhir.read(...ref.split('/')).catch(() => null)));
+    queue = found.filter(Boolean);
+    for (const r of queue) support.set(`${r.resourceType}/${r.id}`, r);
+  }
+  return { patient, sections, support: [...support.values()], left, resultsFrom, vitalsFrom, genes, guidance, labLatest, written };
+}
+
+/** Every "Type/id" reference inside a resource. */
+function refsIn(r) {
+  const out = [];
+  const walk = (x) => {
+    if (Array.isArray(x)) { x.forEach(walk); return; }
+    if (!x || typeof x !== 'object') return;
+    if (typeof x.reference === 'string') { const m = /([A-Za-z]+)\/([A-Za-z0-9.-]{1,64})(\/_history\/[^/]+)?$/.exec(x.reference); if (m) out.push(`${m[1]}/${m[2]}`); }
+    for (const v of Object.values(x)) walk(v);
+  };
+  walk(r);
+  return out;
+}
+
+// ---------- assembling ----------
+
+const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+
+/** One block of a section: an optional caption, then a table. */
+function block(caption, columns, rows) { return { caption, columns, rows: rows.map((r) => r.map((c) => String(c ?? ''))) }; }
+
+function xhtml(blocks, empty) {
+  if (empty) return `<div xmlns="http://www.w3.org/1999/xhtml"><p>${esc(empty)}</p></div>`;
+  const parts = blocks.map((b) => `${b.caption ? `<p><b>${esc(b.caption)}</b></p>` : ''}<table><thead><tr>${b.columns.map((c) => `<th>${esc(c)}</th>`).join('')}</tr></thead><tbody>${
+    b.rows.map((r) => `<tr>${r.map((c) => `<td>${esc(c)}</td>`).join('')}</tr>`).join('')}</tbody></table>`);
+  return `<div xmlns="http://www.w3.org/1999/xhtml">${parts.join('')}</div>`;
+}
+
+const IDS = {
+  'http://ns.electronichealth.net.au/id/hi/ihi/1.0': 'IHI',
+  'http://ns.electronichealth.net.au/id/medicare-number': 'Medicare number',
+  'http://ns.electronichealth.net.au/id/dva': 'DVA number',
+};
+export const NATIONAL_IDS = Object.keys(IDS);
+const idLabel = (i) => IDS[i.system] ?? (textOf(i.type) || 'Identifier');
+const nameOf = (p) => p.name?.[0]?.text ?? [p.name?.[0]?.prefix?.join(' '), p.name?.[0]?.given?.join(' '), p.name?.[0]?.family].filter(Boolean).join(' ') ?? '';
+const SEX = { male: 'Male', female: 'Female', other: 'Other', unknown: 'Not stated' };
+
+/** The rows each section shows, in the narrative and the PDF alike. */
+function sectionBlocks(key, list, g) {
+  switch (key) {
+    case 'problems': return [block('', ['Problem', 'Since', 'Status', 'Diagnosed by'], list.map((c) => [
+      textOf(c.code), fmtDate(c.onsetDateTime ?? c.onsetPeriod?.start ?? c.onsetString ?? c.recordedDate), statusText(c), c.asserter?.display ?? c.recorder?.display ?? '']))];
+    case 'past': return [block('', ['Problem', 'From', 'To', 'Status'], list.map((c) => [
+      textOf(c.code), fmtDate(c.onsetDateTime ?? c.onsetPeriod?.start ?? c.onsetString), fmtDate(c.abatementDateTime ?? c.abatementPeriod?.end ?? c.abatementString), statusText(c)]))];
+    case 'allergies': return [block('', ['Substance', 'Reaction', 'Type', 'Recorded'], list.map((a) => [
+      textOf(a.code), (a.reaction ?? []).flatMap((x) => (x.manifestation ?? []).map(textOf)).join(', '), [a.type, a.criticality && `${a.criticality} criticality`].filter(Boolean).join(', '), fmtDate(a.recordedDate ?? a.onsetDateTime)]))];
+    case 'medications': return [block('', ['Medicine', 'Dose', 'Since', 'For'], list.map((s) => [
+      medName(s), [s.dosage?.[0]?.text].filter((t) => t && t !== 'undefined').join(''), fmtDate(s.effectivePeriod?.start ?? s.effectiveDateTime), refText(s.reasonReference) || (s.reasonCode ?? []).map(textOf).join(', ')]))];
+    case 'immunizations': return [block('', ['Vaccine', 'Date'], list.map((i) => [textOf(i.vaccineCode), fmtDate(i.occurrenceDateTime) || i.occurrenceString || '']))];
+    case 'procedures': return [block('', ['Procedure', 'Date', 'Notes'], list.map((p) => [
+      textOf(p.code), fmtDate(p.performedDateTime ?? p.performedPeriod?.start) || p.performedString || '', notes(p)]))];
+    case 'plans': return [block('', ['Plan', 'For', 'Period'], list.map((p) => [
+      p.title || p.description || (p.category ?? []).map(textOf).join(', ') || 'Care plan', refText(p.addresses),
+      [fmtDate(p.period?.start), fmtDate(p.period?.end)].filter(Boolean).join(' to ')]))];
+    case 'vitals': return [block('', ['Measurement', 'Value', 'Date', 'Measured by'], list.map((o) => [
+      VITALS.find(([code]) => has(o.code?.coding, LOINC, code))?.[1] ?? textOf(o.code), valueOf(o), fmtDate(obsDate(o)), o.device?.display ?? refText(o.performer)]))];
+    case 'results': {
+      const out = [];
+      if (g.labLatest.length) out.push(block(`Latest result of each test since ${fmtDate(g.resultsFrom)}`, ['Test', 'Result', 'Range', 'Flag', 'Date'],
+        g.labLatest.map((o) => [textOf(o.code), valueOf(o), rangeOf(o), flagOf(o), fmtDate(obsDate(o))])));
+      if (g.genes.length) out.push(block('Genomic results', ['Gene', 'Result', 'Meaning', 'Date'],
+        g.genes.map((o) => [textOf(o.code), valueOf(o), (o.interpretation ?? []).map(textOf).join(', '), fmtDate(obsDate(o))])));
+      if (g.guidance.length) out.push(block('Prescribing guidance from genomic results', ['Medicine', 'Guidance', 'Action'],
+        g.guidance.map((o) => [o.component?.map((c) => textOf(c.valueCodeableConcept)).find(Boolean) ?? textOf(o.code), valueOf(o), (o.interpretation ?? []).map(textOf).join(', ')])));
+      if (g.written.length) out.push(block(`Imaging and other reports since ${fmtDate(g.resultsFrom)}`, ['Report', 'Date', 'Conclusion'],
+        g.written.map((r) => [textOf(r.code), fmtDate(reportDate(r)), r.conclusion ?? ''])));
+      return out;
+    }
+    default: return [];
+  }
+}
+
+const EMPTY = {
+  problems: 'No problems are recorded.',
+  allergies: 'No information about allergies or adverse reactions is recorded.',
+  medications: 'No current medicines are recorded.',
+};
+
+/** A copy of a resource that is fit to go in the document. */
+function clean(r, profile) {
+  const walk = (x) => {
+    if (Array.isArray(x)) return x.map(walk).filter((v) => v !== undefined);
+    if (!x || typeof x !== 'object') return x;
+    const out = {};
+    for (const [k, v] of Object.entries(x)) {
+      if ((k === 'extension' || k === 'modifierExtension') && Array.isArray(v)) {
+        const kept = v.filter((e) => !String(e.url ?? '').startsWith('urn:x-')).map(walk);
+        if (kept.length) out[k] = kept;
+        continue;
+      }
+      if (k === 'identifier' && Array.isArray(v)) {
+        const kept = v.filter((i) => !String(i.system ?? '').startsWith('urn:x-')).map(walk);
+        if (kept.length) out[k] = kept;
+        continue;
+      }
+      if (k === 'coding' && Array.isArray(v)) {
+        // Ferguson's own codes mean nothing elsewhere; keep the words if they were the only thing saying what it is
+        const kept = v.filter((c) => !String(c.system ?? '').startsWith('urn:x-')).map(walk);
+        if (kept.length) out[k] = kept;
+        else if (!x.text) out.text = v.find((c) => c.display)?.display ?? v[0]?.code;
+        continue;
+      }
+      const w = walk(v);
+      if (w !== undefined && !(Array.isArray(w) && w.length === 0)) out[k] = w;
+    }
+    return out;
+  };
+  const { meta: _m, text: _t, ...rest } = r;
+  const c = walk(rest);
+  if (c.resourceType === 'DiagnosticReport') delete c.presentedForm;
+  c.meta = { profile: [profile] };
+  return c;
+}
+
+/** Point references at entries in the document, or keep only their display text. */
+function relink(r, fullUrlOf) {
+  const walk = (x, key) => {
+    if (Array.isArray(x)) return x.map((v) => walk(v, key)).filter((v) => v !== undefined);
+    if (!x || typeof x !== 'object') return x;
+    if (typeof x.reference === 'string' && key !== 'identifier') {
+      const m = /([A-Za-z]+)\/([A-Za-z0-9.-]{1,64})(\/_history\/[^/]+)?$/.exec(x.reference);
+      const target = m && fullUrlOf.get(`${m[1]}/${m[2]}`);
+      const { reference: _r, ...rest } = x;
+      if (target) return { ...rest, reference: target };
+      return rest.display || rest.identifier ? rest : undefined;
+    }
+    const out = {};
+    for (const [k, v] of Object.entries(x)) {
+      const w = walk(v, k);
+      if (w !== undefined && !(Array.isArray(w) && w.length === 0)) out[k] = w;
+    }
+    return out;
+  };
+  return walk(r, '');
+}
+
+/**
+ * Build the document Bundle and the view of it.
+ * @param {Awaited<ReturnType<typeof gather>>} g
+ * @param {{ now?: number, uuid: () => string, software?: string, timeZone?: string }} opts
+ */
+export function assemble(g, { now = Date.now(), uuid, software = 'Ferguson', timeZone = 'Australia/Sydney' }) {
+  const when = new Date(now).toISOString().replace(/\.\d{3}Z$/, 'Z');
+  // The day as the person sees it, not as the server's clock (UTC) has it
+  let day;
+  try { day = new Intl.DateTimeFormat('en-CA', { timeZone, year: 'numeric', month: '2-digit', day: '2-digit' }).format(now); }
+  catch { day = when.slice(0, 10); }
+  const ids = new Map(); // "Type/id" -> uuid
+  const idFor = (ref) => { if (!ids.has(ref)) ids.set(ref, uuid()); return ids.get(ref); };
+  const all = [g.patient, ...Object.values(g.sections).flat(), ...g.support];
+  for (const r of all) idFor(`${r.resourceType}/${r.id}`);
+  const deviceId = uuid(), compId = uuid();
+  const fullUrlOf = new Map([...ids].map(([k, v]) => [k, `urn:uuid:${v}`]));
+
+  const profileFor = (r) => {
+    if (r.resourceType !== 'Observation') return PROFILE[r.resourceType];
+    return g.sections.vitals.includes(r) ? VITALS_PROFILE : LAB_PROFILE;
+  };
+  const entryFor = (r) => {
+    const id = ids.get(`${r.resourceType}/${r.id}`);
+    const c = relink(clean(r, profileFor(r)), fullUrlOf);
+    c.id = id;
+    return { fullUrl: `urn:uuid:${id}`, resource: c };
+  };
+
+  // The patient: keep their identifiers; with none, the record's own number so the summary still names them
+  const pEntry = entryFor(g.patient);
+  if (!pEntry.resource.identifier?.length) {
+    pEntry.resource.identifier = [{ type: { text: 'Ferguson record number' }, system: FERGUSON_ID, value: g.patient.id }];
+  }
+  const p = pEntry.resource;
+  const patientRef = { reference: pEntry.fullUrl, display: nameOf(p) };
+
+  // Sections, in the order the AU PS lists them
+  const view = {
+    title: 'Australian Patient Summary',
+    generated: when,
+    day,
+    patient: {
+      name: nameOf(p), born: fmtDate(p.birthDate), sex: SEX[p.gender] ?? '',
+      ids: (p.identifier ?? []).map((i) => ({ label: idLabel(i), value: i.value ?? '' })),
+      address: (p.address ?? []).map((a) => a.text ?? [...(a.line ?? []), a.city, a.state, a.postalCode].filter(Boolean).join(', '))[0] ?? '',
+    },
+    about: `Produced on ${fmtDate(day)} by ${nameOf(p) || 'the patient'} from their own health record, kept in ${software}. It has not been reviewed by a clinician.`,
+    sections: [],
+  };
+  const sections = [];
+  for (const [key, [code, display, title]] of Object.entries(SECTIONS)) {
+    const list = g.sections[key];
+    if (!list.length && !REQUIRED.includes(key)) continue;
+    const blocks = list.length ? sectionBlocks(key, list, g) : [];
+    const empty = list.length ? undefined : EMPTY[key];
+    view.sections.push({ key, title, blocks, empty });
+    sections.push({
+      title, code: { coding: [{ system: LOINC, code, display }] },
+      text: { status: 'generated', div: xhtml(blocks, empty) },
+      ...(list.length
+        ? { entry: list.map((r) => ({ reference: fullUrlOf.get(`${r.resourceType}/${r.id}`), display: textOf(r.code ?? r.vaccineCode) || undefined })) }
+        : { emptyReason: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/list-empty-reason', code: 'unavailable', display: 'Unavailable' }] } }),
+    });
+  }
+
+  const device = { resourceType: 'Device', id: deviceId, deviceName: [{ name: software, type: 'user-friendly-name' }], type: { text: 'Personal health record software' } };
+  const composition = {
+    resourceType: 'Composition', id: compId,
+    meta: { profile: [`${PS}au-ps-composition`] },
+    text: { status: 'generated', div: `<div xmlns="http://www.w3.org/1999/xhtml"><p><b>${esc(view.title)}</b></p><p>${esc([view.patient.name, view.patient.born && `Born ${view.patient.born}`, view.patient.sex && `Sex: ${view.patient.sex}`].filter(Boolean).join('. '))}.</p>${
+      view.patient.ids.map((i) => `<p>${esc(i.label)}: ${esc(i.value)}</p>`).join('')}<p>${esc(view.about)}</p></div>` },
+    identifier: { system: 'urn:ietf:rfc:3986', value: `urn:uuid:${compId}` },
+    status: 'final',
+    type: { coding: [{ system: LOINC, code: '60591-5', display: 'Patient summary Document' }] },
+    subject: patientRef,
+    date: when,
+    author: [patientRef, { reference: `urn:uuid:${deviceId}`, display: software }],
+    title: view.title,
+    attester: [{ mode: 'personal', time: when, party: patientRef }],
+    section: sections,
+  };
+  for (const s of composition.section) for (const e of s.entry ?? []) if (e.display === undefined) delete e.display;
+
+  const entries = [
+    { fullUrl: `urn:uuid:${compId}`, resource: composition },
+    pEntry,
+    ...[...new Set(Object.values(g.sections).flat())].map(entryFor),
+    ...g.support.map(entryFor),
+    { fullUrl: `urn:uuid:${deviceId}`, resource: device },
+  ];
+  const bundle = {
+    resourceType: 'Bundle', id: uuid(),
+    meta: { profile: [BUNDLE_PROFILE] },
+    identifier: { system: 'urn:ietf:rfc:3986', value: `urn:uuid:${uuid()}` },
+    type: 'document', timestamp: when, entry: entries,
+  };
+  // Where each entry came from in the record, so a problem found by the profile check can be traced back
+  const sources = entries.map((e) => [...ids].find(([, v]) => `urn:uuid:${v}` === e.fullUrl)?.[0] ?? null);
+  return { bundle, view, sources };
+}
+
+/** Things worth saying on the page about how the summary was made. Not part of the document. */
+export function notesFor(g) {
+  const out = [];
+  const ids = (g.patient.identifier ?? []).filter((i) => NATIONAL_IDS.includes(i.system));
+  if (!ids.length) out.push('Your record has no IHI, Medicare or DVA number, so the summary identifies you by your Ferguson record number. A clinical system will want one of the national numbers.');
+  if (!g.sections.allergies.length) out.push('No allergies are recorded, so the Allergies section says there is no information. Once you add allergies, or record that you have none, the summary will show them.');
+  if (g.left.noStatus) out.push(`${g.left.noStatus} condition${g.left.noStatus === 1 ? ' has' : 's have'} no status and ${g.left.noStatus === 1 ? 'is' : 'are'} listed under Problems. Set a status on Data to check.`);
+  if (g.left.drafts) out.push(`${g.left.drafts} record${g.left.drafts === 1 ? ' is' : 's are'} still marked "to check" and ${g.left.drafts === 1 ? 'was' : 'were'} left out.`);
+  return out;
+}
+
+/** The file name for a download: "2026-12-10 Australian Patient Summary - Alex Example.pdf". */
+export function fileName(view, ext) {
+  return `${view.day} Australian Patient Summary - ${view.patient.name || 'patient'}.${ext}`.replace(/[\u0000-\u001f\/:*?"<>|\\]/g, ' ');
+}

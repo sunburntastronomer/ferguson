@@ -11,6 +11,19 @@ A summary of the record, with links into each part of it.
 
 <img src="screens/phone-home.png" alt="Home on a phone" width="300">
 
+## Patient summary
+An **Australian Patient Summary**, made from the record whenever you open the page. It follows the HL7 Australia [AU Patient Summary 1.0.0](https://hl7.org.au/fhir/ps) standard: problems, allergies and medicines are always there, and immunisations, the latest result of each test from the last two years, genomic results, recent imaging reports, procedures, vital signs from the last year and past problems are added when the record has them. Records still marked "to check" are left out.
+
+- **PDF**: download it, open it, or (on a phone) share it from the share sheet.
+- **FHIR document**: the same summary as a FHIR R4 document Bundle that another clinical system can import. Show FHIR displays it on the page.
+- **Check against AU PS** sends the document to your FHIR server to be checked against the AU PS profiles and lists anything that doesn't conform, with a link to the record to fix. Nothing is saved.
+
+Notes under the buttons say what is missing, such as an IHI or Medicare number, or allergies that have not been recorded. With no allergies recorded, the summary says there is no information about allergies. It never says "no known allergies", because only you can say that.
+
+The summary is not stored in the record. It is made by you, from your own record, and says that it has not been reviewed by a clinician.
+
+![Patient summary](screens/patient-summary.png)
+
 ## Pathology results
 Every test, grouped into panels (iron studies, full blood count and so on), with the latest value, the lab's range and a small trend line. Results outside the range are red. Select tests to chart them together.
 

@@ -1,0 +1,111 @@
+// Builds the Australian Patient Summary from the demo's made-up patient and checks its shape.
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { build } from '../demo/seed.mjs';
+import { gather, assemble, notesFor, fileName, SECTIONS } from './summary.js';
+import { renderPdf, plain } from './summary-pdf.js';
+
+const NOW = Date.UTC(2026, 11, 10, 1, 0, 0);
+
+/** A stand-in for the FHIR server over the demo data, filtering only as much as the summary asks. */
+function demoReader(resources) {
+  const token = (v) => { const i = v.indexOf('|'); return i < 0 ? { code: v } : { system: v.slice(0, i), code: v.slice(i + 1) }; };
+  const hit = (codings, t) => (codings ?? []).some((c) => c.code === t.code && (!t.system || c.system === t.system));
+  const inCat = (r, v) => v.split(',').some((x) => (r.category ?? []).some((c) => hit(c.coding, token(x))));
+  const when = (r) => r.effectiveDateTime ?? r.effectivePeriod?.start ?? r.issued ?? '';
+  return {
+    async search(type, params = {}) {
+      let list = resources.filter((r) => r.resourceType === type);
+      if (params.category) list = list.filter((r) => inCat(r, params.category));
+      if (params['category:not']) list = list.filter((r) => !inCat(r, params['category:not']));
+      if (params['_tag:not']) list = list.filter((r) => !params['_tag:not'].split(',').some((x) => hit(r.meta?.tag, token(x))));
+      if (params.date) list = list.filter((r) => when(r).slice(0, 10) >= params.date.slice(2));
+      if (params._count === '1') list = list.slice(0, 1);
+      return structuredClone(list);
+    },
+    async read(type, id) { const r = resources.find((x) => x.resourceType === type && x.id === id); return r ? structuredClone(r) : null; },
+  };
+}
+
+let n = 0;
+const uuid = () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
+
+async function summary(resources = build(NOW)) {
+  const g = await gather(demoReader(resources), { now: NOW });
+  return { g, ...assemble(g, { now: NOW, uuid }) };
+}
+
+test('a document Bundle with the Composition first and the AU PS profiles', async () => {
+  const { bundle } = await summary();
+  assert.equal(bundle.resourceType, 'Bundle');
+  assert.equal(bundle.type, 'document');
+  assert.ok(bundle.identifier?.value && bundle.timestamp);
+  assert.deepEqual(bundle.meta.profile, ['http://hl7.org.au/fhir/ps/StructureDefinition/au-ps-bundle']);
+  const comp = bundle.entry[0].resource;
+  assert.equal(comp.resourceType, 'Composition');
+  assert.equal(comp.type.coding[0].code, '60591-5');
+  assert.equal(comp.status, 'final');
+  assert.ok(comp.author.length >= 1 && comp.title && comp.date && comp.text.div.startsWith('<div xmlns="http://www.w3.org/1999/xhtml">'));
+  assert.equal(bundle.entry[1].resource.resourceType, 'Patient');
+  assert.ok(bundle.entry.every((e) => e.fullUrl === `urn:uuid:${e.resource.id}`));
+});
+
+test('the three required sections are always there, the others only with something in them', async () => {
+  const { bundle } = await summary();
+  const codes = bundle.entry[0].resource.section.map((s) => s.code.coding[0].code);
+  for (const k of ['problems', 'allergies', 'medications']) assert.ok(codes.includes(SECTIONS[k][0]), k);
+  for (const s of bundle.entry[0].resource.section) {
+    assert.ok(s.title && s.text.div.includes('xmlns'), s.title);
+    assert.ok((s.entry?.length ?? 0) > 0 !== !!s.emptyReason, `${s.title}: entries or an empty reason, not both`);
+  }
+  // Without any allergies, the section says so with "unavailable", not "no known allergies"
+  const { bundle: b2, g } = await summary(build(NOW).filter((r) => r.resourceType !== 'AllergyIntolerance'));
+  const allergies = b2.entry[0].resource.section.find((s) => s.code.coding[0].code === '48765-2');
+  assert.equal(allergies.emptyReason.coding[0].code, 'unavailable');
+  assert.match(notesFor(g).join(' '), /No allergies are recorded/);
+});
+
+test('every reference resolves inside the document or keeps only its display text', async () => {
+  const { bundle } = await summary();
+  const urls = new Set(bundle.entry.map((e) => e.fullUrl));
+  const walk = (x) => {
+    if (Array.isArray(x)) return x.forEach(walk);
+    if (!x || typeof x !== 'object') return;
+    if (typeof x.reference === 'string') assert.ok(urls.has(x.reference), `unresolved ${x.reference}`);
+    Object.values(x).forEach(walk);
+  };
+  walk(bundle);
+});
+
+test('drafts, Ferguson bookkeeping and stored files stay out', async () => {
+  const { bundle, g } = await summary();
+  const json = JSON.stringify(bundle);
+  assert.ok(!json.includes('needs-review'));
+  assert.ok(!json.includes('urn:x-health-portal'));
+  assert.ok(!json.includes('presentedForm'));
+  assert.ok(!json.includes('"versionId"'));
+  assert.ok(g.left.drafts > 0, 'the demo has results still to check');
+});
+
+test('sections hold what the demo patient has', async () => {
+  const { view } = await summary();
+  const sec = (k) => view.sections.find((s) => s.key === k);
+  assert.deepEqual(sec('medications').blocks[0].rows.map((r) => r[0]), ['Perindopril 5 mg tablet', 'Atorvastatin 20 mg tablet', 'Omeprazole 20 mg capsule', 'Ferrous sulfate 325 mg tablet']);
+  assert.ok(sec('problems').blocks[0].rows.some((r) => r[0] === 'Obstructive sleep apnoea'));
+  assert.ok(sec('past').blocks[0].rows.some((r) => r[0] === 'Broken left wrist'));
+  assert.ok(sec('immunizations').blocks[0].rows.length >= 5);
+  const results = sec('results').blocks;
+  assert.ok(results[0].rows.length >= 15 && results[0].rows.length <= 25, 'one row per test');
+  assert.ok(results.some((b) => b.caption === 'Genomic results'));
+  assert.ok(sec('vitals').blocks[0].rows.some((r) => r[0] === 'Blood pressure' && /\d+\/\d+/.test(r[1])));
+  assert.equal(view.patient.ids[0].label, 'Ferguson record number');
+});
+
+test('the PDF draws and names the file sensibly', async () => {
+  const { view } = await summary();
+  const pdf = await renderPdf(view);
+  assert.equal(pdf.subarray(0, 5).toString('latin1'), '%PDF-');
+  assert.ok(pdf.length > 3000);
+  assert.equal(fileName(view, 'pdf'), '2026-12-10 Australian Patient Summary - Alex Example.pdf');
+  assert.equal(plain('≥ 5 → µg'), '>= 5 -> µg');
+});

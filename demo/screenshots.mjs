@@ -7,7 +7,7 @@ const first = async (q) => (await (await fetch(`${ORIGIN}/api/fhir/${q}`)).json(
 const gene = await first('Observation?code=urn:x-health-portal:genomics%7Cgene-result&_count=1');
 const ct = await first('DiagnosticReport?_count=500&category:not=http://terminology.hl7.org/CodeSystem/v2-0074%7CGE&status=final&_sort=-date&_count=1');
 const SHOTS = [
-  ['home', '/'], ['pathology-results', '/results'], ['trend', '/trend?k=loinc:2276-4'], ['genomic-tests', '/genomics'], ['gene', `/gene?id=${gene}`],
+  ['home', '/'], ['patient-summary', '/summary'], ['pathology-results', '/results'], ['trend', '/trend?k=loinc:2276-4'], ['genomic-tests', '/genomics'], ['gene', `/gene?id=${gene}`],
   ['diagnostic-imaging', '/reports'], ['report', `/doc?t=DiagnosticReport&id=${ct}`], ['observations', '/observations'], ['activity', '/activity'], ['activity-cpap', '/activity?at=cpap'],
   ['care-plan', '/care'], ['medications', '/medications'], ['timeline', '/timeline'], ['illness-heatmap', '/heatmap'], ['conditions', '/conditions'],
   ['doctors-and-clinics', '/people'], ['documents-to-file', '/import'], ['data-to-check', '/quality'], ['search', '/search?q=iron'], ['settings', '/settings'], ['about', '/about'],

@@ -21,9 +21,11 @@ import { AboutApp } from './pages/AboutApp';
 import { Reports } from './pages/Reports';
 import { Gene, Genomics } from './pages/Genomics';
 import { FileView } from './pages/FileView';
+import { Summary } from './pages/Summary';
 
 const NAV: { path: string; label: string; ready: boolean }[] = [
   { path: '/', label: 'Home', ready: true },
+  { path: '/summary', label: 'Patient summary', ready: true },
   { path: '/results', label: 'Pathology results', ready: true },
   { path: '/genomics', label: 'Genomic tests', ready: true },
   { path: '/reports', label: 'Diagnostic imaging', ready: true },
@@ -71,6 +73,7 @@ export function App() {
   else if (path === '/activity') page = <Activity at={params.get('at') ?? undefined} />;
   else if (path === '/medications') page = <Medications />;
   else if (path === '/care') page = <CarePlan />;
+  else if (path === '/summary') page = <Summary />;
   else if (path === '/import') page = <ImportReview />;
   else if (path === '/timeline') page = <Timeline key={params.get('q') ?? ''} initialQ={params.get('q') ?? ''} />;
   else if (path === '/heatmap') page = <Heatmap />;
