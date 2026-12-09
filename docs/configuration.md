@@ -23,7 +23,7 @@ Each file is optional. If it is missing, the copy in `config.example/` is used. 
 
 | File | What it controls |
 |---|---|
-| `site.json` | Words for your installation: `hostName` (what you call the computer), `offsiteName`, `backupNote`, `cpapDevice`, `oximeterDevice`, `madeBy` and `sources` for the About page, and `commonProviders` (labs and hospitals near you, used to recognise the provider on a shared PDF) |
+| `site.json` | Words for your installation: `hostName` (what you call the computer), `timeZone` (an IANA name such as `Australia/Brisbane`, used for the date on a patient summary; default `Australia/Sydney`), `offsiteName`, `backupNote`, `cpapDevice`, `oximeterDevice`, `madeBy` and `sources` for the About page, and `commonProviders` (labs and hospitals near you, used to recognise the provider on a shared PDF) |
 | `panels.json` | How tests are grouped on Pathology results, by LOINC code or name |
 | `test-names.json` | Full names shown beside abbreviations, and tests to treat as the same |
 | `test-info.json` | The plain-language "About" text for each test |

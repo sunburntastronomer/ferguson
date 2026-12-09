@@ -19,6 +19,7 @@ Ferguson is a record and a set of charts. **It is not medical advice and not a m
 - **Diagnostic imaging** and other reports, each with its original PDF.
 - **Medications**: what you take now, every script and pharmacy supply, and a prescription history chart.
 - **Conditions, immunisations, family history, a timeline of visits, doctors and clinics.**
+- **Patient summary**: an Australian Patient Summary (HL7 AU PS) of the whole record, as a PDF to share and as a FHIR document another clinical system can import.
 - **Activity, sleep and vitals** from Apple Health, and CPAP and oximetry nights from SleepHQ.
 - **Documents to file**: share a PDF or photo from your phone, have it read (optionally by Claude), check it, then add it to the record.
 - **Data to check**: everything uncertain is listed for you to decide. Nothing is silently guessed.

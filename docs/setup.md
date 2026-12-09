@@ -64,7 +64,11 @@ For an encrypted off-site copy, put a long passphrase in `deploy/secrets/backup-
 
 To share a document from an iPhone, make a Shortcut that accepts files from the share sheet and sends them with *Get Contents of URL* as a POST to `https://<your tailscale name>/api/inbox`, with the file as the request body.
 
-## 8. Updating
+## 8. Patient summary profiles (optional)
+
+The Patient summary page works without this. To have *Check against AU PS* check the summary against the AU Patient Summary profiles, the FHIR server needs the `hl7.fhir.au.ps` 1.0.0 package. It is listed in `deploy/hapi/application.yaml`; if your copy of that file is older, add the `au_ps` entry beside `au_core`. Then restart the FHIR server with `docker compose restart fhir`. The server downloads the package and the ones it depends on, such as the International Patient Summary, so it needs internet access and takes longer to start that time. Take a backup first.
+
+## 9. Updating
 
 ```sh
 git pull

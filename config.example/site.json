@@ -1,6 +1,7 @@
 {
   "_note": "Words and lists for your own installation. Copy this file to config/site.json and edit it. Anything you leave out keeps its default.",
   "hostName": "this computer",
+  "timeZone": "Australia/Sydney",
   "offsiteName": "your off-site folder",
   "backupNote": "Backups run when the backup script is scheduled; see the deployment guide.",
   "cpapDevice": "your CPAP machine",

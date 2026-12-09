@@ -83,7 +83,7 @@ flowchart LR
 
 All three run as Docker containers on one computer and publish their ports on `127.0.0.1` only.
 
-**FHIR server.** HAPI FHIR 9 in R4 mode with the HL7 Australia AU Base 6.0.0 and AU Core 2.0.0 implementation guides installed. Request validation is on, multiple delete and expunge are off. This is the master copy of the record.
+**FHIR server.** HAPI FHIR 9 in R4 mode with the HL7 Australia AU Base 6.0.0, AU Core 2.0.0 and AU Patient Summary 1.0.0 implementation guides installed. Request validation is on, multiple delete and expunge are off. This is the master copy of the record.
 
 **Database.** PostgreSQL 16 in a named Docker volume.
 
@@ -94,6 +94,7 @@ All three run as Docker containers on one computer and publish their ports on `1
 - serves stored files (`/api/file/<id>`) from DocumentReference records;
 - receives documents shared from a phone (`/api/inbox`), reads the PDF's own text to suggest a title, date and provider, and holds each one until the person files it;
 - optionally sends a waiting document to Claude (Anthropic's API) to be read into draft results, within a monthly spending cap. This only happens if you save an API key;
+- builds an Australian Patient Summary on request (`/api/summary/*`, in `server/summary.js`): it reads the record, picks each section's entries, and returns a FHIR document Bundle, a PDF drawn from the same content, or the FHIR server's check of the Bundle against the AU PS profiles. Summaries are not stored;
 - serves your settings from `config/`, falling back to `config.example/`.
 
 ## How records are modelled
@@ -125,4 +126,5 @@ Do not publish the ports on a public address or put the portal behind a proxy th
 
 - Names of tests, medicines and conditions, to public terminology servers, when codes are looked up.
 - A whole shared document, to Anthropic's API, only if you save an API key and choose to have documents read.
+- A patient summary, only where you send it yourself after downloading or sharing it.
 - Nothing else.
