@@ -5,6 +5,8 @@ import { useLoad } from '../useLoad';
 import { href } from '../router';
 import { loadCare } from './CarePlan';
 import { loadFiles } from './Trend';
+import { loadAllergies } from './Allergies';
+import { categoryText, clinicalOf, reactionsOf, verificationOf } from '../allergy';
 import { APPROACHES, approachOf, ORDER_URL, orderOf, stName } from '../data';
 
 function text(cc?: fhir4.CodeableConcept) { return cc?.text ?? cc?.coding?.[0]?.display ?? ''; }
@@ -23,7 +25,7 @@ const GROUPS: { label: string; statuses: string[] }[] = [
 export function Conditions() {
   const data = useLoad(() => cached('conditions-page', async () => ({
     conditions: (await searchAll<fhir4.Condition>('Condition')).filter((c) => !c.verificationStatus?.coding?.some((x) => x.code === 'entered-in-error')),
-    allergies: await searchAll<fhir4.AllergyIntolerance>('AllergyIntolerance'),
+    allergies: await loadAllergies(),
     family: await searchAll<fhir4.FamilyMemberHistory>('FamilyMemberHistory'),
     imms: (await searchAll<fhir4.Immunization>('Immunization')).filter((i) => !isEnteredInError(i)),
     procs: (await searchAll<fhir4.Procedure>('Procedure')).filter((p) => !isEnteredInError(p)),
@@ -135,11 +137,12 @@ export function Conditions() {
 
       <div className="grid">
         <section className="card">
-          <h2>Allergies and intolerances</h2>
+          <h2>Allergies and intolerances <a className="small" href="#/allergies">All details</a></h2>
+          {d.allergies.length === 0 && <p className="muted small">None recorded.</p>}
           <table className="list"><tbody>
-            {d.allergies.map((a) => (
-              <tr key={a.id}><td>{text(a.code)}</td><td className="small muted">{a.type} · {a.category?.join(', ')}</td>
-                <td className="small nowrap">{a.onsetDateTime ? fmtDate(a.onsetDateTime) : a.onsetString}</td></tr>
+            {d.allergies.filter((a) => clinicalOf(a) !== 'inactive' && clinicalOf(a) !== 'resolved' && verificationOf(a) !== 'refuted').map((a) => (
+              <tr key={a.id}><td>{text(a.code)}{a.criticality === 'high' && <span className="tag bad-tag">high risk</span>}</td><td className="small muted">{[a.type, categoryText(a)].filter(Boolean).join(' · ')}</td>
+                <td className="small">{reactionsOf(a).map((r) => r.what).filter(Boolean).join('; ')}</td></tr>
             ))}
           </tbody></table>
         </section>

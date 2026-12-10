@@ -104,6 +104,7 @@ pre.plain { white-space: pre-wrap; font: 13px/1.5 ui-monospace, Consolas, monosp
 .notice { padding: 10px 14px; border-radius: 8px; margin-bottom: 16px; border: 1px solid; }
 .notice.ok { background: #f0fdf4; border-color: #bbf7d0; color: #166534; }
 .notice.bad { background: #fef2f2; border-color: #fecaca; color: #991b1b; }
+.notice.warn { background: #fffbeb; border-color: #fde68a; color: #92400e; }
 .version { padding: 10px 0; border-bottom: 1px solid #f1f5f9; }
 .version:last-child { border-bottom: 0; }
 .changes { margin: 4px 0; padding-left: 18px; }
@@ -151,6 +152,7 @@ iframe.pdf { width: 100%; height: 85vh; border: 1px solid var(--line); border-ra
 .loinc-row .actions { display: flex; gap: 8px; margin-top: 6px; }
 .conf { font-size: 11.5px; border-radius: 999px; padding: 1px 8px; }
 .conf-high { background: #dcfce7; color: #166534; } .conf-medium { background: #fef3c7; color: #92400e; } .conf-low { background: #fee2e2; color: #991b1b; }
+.tag.bad-tag { background: #fee2e2; color: #991b1b; }
 .tag.rec { background: var(--accent-weak); color: #3730a3; }
 .cond { padding: 10px 0; border-bottom: 1px solid #f1f5f9; }
 .cond:last-child { border-bottom: 0; }

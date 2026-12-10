@@ -1,5 +1,6 @@
 import { localOffset } from './site';
 import { cached, read, save, searchAll } from './fhir';
+import { AI_CLINICAL, AI_VERIFICATION, isWrong, sameSubstance, textOf } from './allergy';
 
 /** What Claude read out of one shared document. Everything here is a starting value for the person to check. */
 export interface ReadResult {
@@ -10,6 +11,13 @@ export interface DocRead {
   kind: string; title: string; date: string; reported: string; provider: string; clinician: string; requester: string; number: string; summary: string;
   report: { examination: string; text: string; conclusion: string } | null;
   results: ReadResult[]; earlier: boolean; unsure: string[];
+  /** Absent on documents read before allergies were read too. */
+  allergies?: ReadAllergy[]; noneKnown?: boolean;
+}
+export interface ReadAllergy {
+  substance: string; type: '' | 'allergy' | 'intolerance'; category: '' | 'medication' | 'food' | 'environment' | 'biologic';
+  reaction: string; severity: '' | 'mild' | 'moderate' | 'severe'; criticality: '' | 'low' | 'high'; date: string;
+  status: 'active' | 'inactive' | 'resolved'; comment: string;
 }
 
 const DRAFT = { system: 'urn:x-health-portal:tag', code: 'needs-review', display: 'Read from a shared document; to be checked' };
@@ -109,6 +117,48 @@ export async function fillReport(ref: string, doc: DocRead, title: string): Prom
   await save({ ...rep, ...add }, 'Added what was missing, read by Claude from the shared document');
   return true;
 }
+
+/** The allergy already in the record for the same substance, if any (one ruled out counts too, so it is not added again). */
+export async function findAllergy(substance: string): Promise<fhir4.AllergyIntolerance | undefined> {
+  const all = await cached('allergies-for-import', () => searchAll<fhir4.AllergyIntolerance>('AllergyIntolerance'));
+  return all.find((x) => !isWrong(x) && [textOf(x.code), ...(x.code?.coding ?? []).map((c) => c.display ?? '')].some((n) => sameSubstance(n, substance)));
+}
+
+/** One allergy or intolerance: the one already in the record for the same substance, or a new one marked "to check". */
+export async function fileAllergy(a: ReadAllergy, doc: DocRead, o: { subject: string; source: string; inboxId: string }): Promise<{ ref: string; added: boolean }> {
+  const ident = `${doc.number || o.inboxId} allergy ${a.substance}`.slice(0, 200);
+  const mine = await searchAll<fhir4.AllergyIntolerance>('AllergyIntolerance', { identifier: `urn:x-health-portal:import|${ident}`, _elements: 'id' });
+  if (mine[0]) return { ref: `AllergyIntolerance/${mine[0].id}`, added: false };
+  const have = await findAllergy(a.substance);
+  if (have) return { ref: `AllergyIntolerance/${have.id}`, added: false };
+  const who = doc.clinician.trim() ? { display: doc.clinician.trim() } : undefined;
+  const onset = /^\d{4}(-\d{2}(-\d{2})?)?$/.test(a.date) ? a.date : '';
+  const r: fhir4.AllergyIntolerance = {
+    resourceType: 'AllergyIntolerance',
+    meta: { profile: ['http://hl7.org.au/fhir/core/StructureDefinition/au-core-allergyintolerance'], tag: [DRAFT] },
+    identifier: [{ system: 'urn:x-health-portal:import', value: ident }],
+    clinicalStatus: { coding: [{ system: AI_CLINICAL, code: a.status || 'active' }] },
+    // Read from a document, so not confirmed until you say so
+    verificationStatus: { coding: [{ system: AI_VERIFICATION, code: 'unconfirmed' }] },
+    ...(a.type ? { type: a.type } : {}),
+    ...(a.category ? { category: [a.category] } : {}),
+    ...(a.criticality ? { criticality: a.criticality } : {}),
+    // A name only: a code is chosen by you on Data to check, never guessed here
+    code: { text: a.substance.trim() },
+    patient: { reference: o.subject },
+    // AU Core takes a date here, not words: an onset written in words ("as a child") goes in the note
+    ...(onset ? { onsetDateTime: onset } : {}),
+    ...(isDate(doc.date) ? { recordedDate: doc.date } : {}),
+    ...(who ? { asserter: who } : {}),
+    ...(a.reaction.trim() ? { reaction: [{ manifestation: a.reaction.split(/[,;]/).map((t) => t.trim()).filter(Boolean).map((text) => ({ text })), ...(a.severity ? { severity: a.severity } : {}) }] } : {}),
+    note: [{ text: `Read by Claude from "${o.source}"${doc.number ? ` (number ${doc.number})` : ''}.${!onset && a.date.trim() ? ` First happened: ${a.date.trim()}.` : ''}${a.comment.trim() ? ` The document says: ${a.comment.trim()}` : ''}` }],
+    text: { status: 'generated', div: `<div xmlns="http://www.w3.org/1999/xhtml">${esc(`${a.substance.trim()}${a.type === 'intolerance' ? ' (intolerance)' : ''}${a.reaction.trim() ? `: ${a.reaction.trim()}` : ''}`)}</div>` },
+  };
+  const saved = await save(r, `Read by Claude from the shared document "${o.source}"`);
+  return { ref: `AllergyIntolerance/${saved.id}`, added: true };
+}
+
+const esc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 
 function utf8b64(s: string): string {
   const bytes = new TextEncoder().encode(s);

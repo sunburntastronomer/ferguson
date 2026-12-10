@@ -6,6 +6,7 @@ import { href } from '../router';
 import { loadGenomics } from './Genomics';
 import { LoincReview } from "./LoincReview";
 import { CodeReview } from "./CodeReview";
+import { loadAllergies } from './Allergies';
 
 interface QualityItem { ref: string; kind: string; title: string; messages: string[]; when: string }
 type R = any;
@@ -23,15 +24,16 @@ const CHECKED = ['Condition', 'MedicationStatement', 'Immunization', 'Observatio
 export function Quality() {
   const [nonce, setNonce] = useState(0);
   const data = useLoad(async () => {
-    const [obs, conditions, practitioners, organizations, list, docs] = await Promise.all([
+    const [obs, conditions, practitioners, organizations, list, docs, allergies] = await Promise.all([
       Promise.all([loadObservations(), loadGenomics()]).then(([o, g]) => ({ o, gx: [...g.genes, ...g.guidance] })),
       cached('conditions-all', () => searchAll<fhir4.Condition>('Condition')),
       cached('practitioners', () => searchAll<fhir4.Practitioner>('Practitioner')),
       cached('organizations', () => searchAll<fhir4.Organization>('Organization')),
       fetch('/api/quality').then((r) => r.json() as Promise<QualityItem[]>),
       cached('files-with-names', () => searchAll<fhir4.DocumentReference>('DocumentReference', { 'related:missing': 'false', _elements: 'status,context,description' })),
+      loadAllergies(),
     ]);
-    return { obs: obs.o, gx: obs.gx, conditions, practitioners, organizations, list, docs };
+    return { obs: obs.o, gx: obs.gx, conditions, practitioners, organizations, list, docs, allergies };
   }, [nonce]);
   const [progress, setProgress] = useState<{ done: number; total: number; found: number } | null>(null);
   const stop = useRef(false);
@@ -56,7 +58,7 @@ export function Quality() {
   const noLoincTotal = noLoincRows.reduce((n, g) => n + g.count, 0);
 
   const noValue = liveObs.filter((o) => !effectiveDate(o) || (o.valueQuantity == null && o.valueString == null && o.valueCodeableConcept == null && !o.component?.length));
-  const drafts = [...liveObs, ...d.gx, ...d.conditions].filter((r) => isDraft(r));
+  const drafts = [...liveObs, ...d.gx, ...d.conditions, ...d.allergies].filter((r) => isDraft(r));
   // Drafts grouped by the stored document each was read from, newest document first
   const sourceOf = new Map<string, { id: string; name: string }>();
   for (const doc of d.docs) if (doc.status === 'current') for (const r of doc.context?.related ?? []) if (r.reference) sourceOf.set(r.reference, { id: doc.id!, name: doc.description ?? 'Stored document' });

@@ -42,6 +42,18 @@ const Extraction = z.object({
     flag: z.enum(['', 'H', 'L', 'A']).describe('H or L when the document marks the result high or low, A when it marks it abnormal or detected. Empty when unmarked.'),
     collected: z.string().describe('YYYY-MM-DD this result was collected, when the document holds results from more than one date. Otherwise empty.'),
   })).describe('Every individual measured result in the document for the most recent collection. Empty for imaging reports and letters. Do not include earlier results shown in cumulative columns.'),
+  allergies: z.array(z.object({
+    substance: z.string().describe('What the allergy, adverse reaction or intolerance is to, as written, e.g. "Penicillin", "Peanuts", "Lactose".'),
+    type: z.enum(['', 'allergy', 'intolerance']).describe('"allergy" or "intolerance" only when the document says which. Otherwise empty.'),
+    category: z.enum(['', 'medication', 'food', 'environment', 'biologic']).describe('What kind of substance it is: a medicine, a food, something in the environment (pollen, animals, insects, latex) or a biologic (vaccine, blood product). Empty if unclear.'),
+    reaction: z.string().describe('The reaction as written, e.g. "rash", "anaphylaxis", "nausea". Empty if not stated.'),
+    severity: z.enum(['', 'mild', 'moderate', 'severe']).describe('Only when the document states how severe the reaction was. Otherwise empty.'),
+    criticality: z.enum(['', 'low', 'high']).describe('"high" only when the document says the risk is high or life-threatening, "low" only when it says low. Otherwise empty.'),
+    date: z.string().describe('When it first happened, as YYYY, YYYY-MM or YYYY-MM-DD, if stated. Otherwise empty.'),
+    status: z.enum(['active', 'inactive', 'resolved']).describe('"resolved" or "inactive" only when the document says it has resolved or no longer applies. Otherwise "active".'),
+    comment: z.string().describe('Anything else the document says about it, word for word. Empty if nothing.'),
+  })).describe('Every allergy, adverse drug reaction and intolerance the document lists for this person, e.g. from an allergies or adverse reactions section. Empty if none are listed or the document says "nil known". Do not include family members\' allergies.'),
+  noneKnown: z.boolean().describe('True only if the document explicitly says the person has no known allergies (e.g. "NKA", "Nil known allergies").'),
   earlier: z.boolean().describe('True if the document also shows earlier results in cumulative columns that were left out.'),
   unsure: z.array(z.string()).describe('Anything hard to read or ambiguous that the person should check against the document. Empty if none.'),
 });
@@ -53,6 +65,8 @@ The person will compare everything you return against the document, and values g
 The documents are Australian: dates are day, month, year. My Health Record documents wrap the lab's report in a cover table, and the collection date or image date in that table is the date the test was done.
 
 You are given the names of tests already in the record. When a result is plainly the same test (the same analyte in the same kind of specimen), use the record's name for it and set "known". If you are not sure it is the same test, keep the printed name and leave "known" false.
+
+Health summaries, discharge summaries, letters and My Health Record summaries often list allergies and adverse reactions. Return each one the person has, with the reaction as written. A line such as "NKA" or "Nil known allergies" is not an allergy: set "noneKnown" instead.
 
 Return only what the document says. Do not add interpretation or advice.`;
 
