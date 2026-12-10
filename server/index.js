@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url';
 import { checkCall, operationOutcome } from './guard.js';
 import { suggestFromPdf } from './suggest.js';
 import { readDocument, status as readerStatus, saveKey, removeKey, keyTail } from './reader.js';
-import { gather, assemble, notesFor, fileName } from './summary.js';
+import { gather, assemble, notesFor, fileName, rulesFrom } from './summary.js';
 import { renderPdf } from './summary-pdf.js';
 import { parseFile, plan as importPlan, planView, transaction as importTransaction, typesToCompare, resultDays, ImportError } from './fhir-import.js';
 import { KINDS as TX_KINDS, search as txSearch, lookup as txLookup, TxError, TERMINOLOGY_BASE } from './terminology.js';
@@ -434,12 +434,17 @@ const summaryReader = {
     return r.ok ? r.json() : null;
   },
 };
+// The person's own choices of what goes in, by "Type/id", kept in the portal's data folder (references only, no health data)
+const SUMMARY_CHOICES_FILE = path.join(DATA_DIR, 'summary-choices.json');
+async function readSummaryChoices() {
+  try { const c = JSON.parse(await readFile(SUMMARY_CHOICES_FILE, 'utf8')); return { include: c.include ?? [], exclude: c.exclude ?? [] }; } catch { return { include: [], exclude: [] }; }
+}
 let lastSummary = null;
 async function currentSummary(fresh) {
   if (!fresh && lastSummary && Date.now() - lastSummary.at < 15 * 60 * 1000) return lastSummary;
   const site = JSON.parse(await configText('site.json').catch(() => '{}'));
-  const g = await gather(summaryReader, { cpapDevice: site.cpapDevice });
-  lastSummary = { at: Date.now(), ...assemble(g, { uuid: randomUUID, timeZone: site.timeZone || undefined }), notes: notesFor(g) };
+  const g = await gather(summaryReader, { cpapDevice: site.cpapDevice, rules: rulesFrom(site.summary), choices: await readSummaryChoices() });
+  lastSummary = { at: Date.now(), ...assemble(g, { uuid: randomUUID, timeZone: site.timeZone || undefined }), notes: notesFor(g), curation: g.curation, rules: g.rules };
   return lastSummary;
 }
 async function summaryOr500(req, reply, fresh) {
@@ -455,7 +460,18 @@ app.get('/api/summary/view', async (req, reply) => {
   const s = await summaryOr500(req, reply, req.query.fresh === '1');
   if (!s) return reply;
   await audit(`SUMMARY\tview\t${req.remoteLogin || 'local'}`);
-  return { bundle: s.bundle, view: s.view, notes: s.notes, files: { json: fileName(s.view, 'json'), pdf: fileName(s.view, 'pdf') } };
+  return { bundle: s.bundle, view: s.view, notes: s.notes, curation: s.curation, rules: s.rules, files: { json: fileName(s.view, 'json'), pdf: fileName(s.view, 'pdf') } };
+});
+// What goes in: the person's ticks and unticks, replacing the ones kept before. Empty lists go back to the usual rules.
+app.post('/api/summary/choices', async (req, reply) => {
+  let body;
+  try { body = JSON.parse(req.body.toString('utf8')); } catch { return reply.code(400).send({ error: 'bad JSON' }); }
+  const refs = (v) => (Array.isArray(v) ? v : []).filter((r) => typeof r === 'string' && /^[A-Za-z]+\/[A-Za-z0-9.-]{1,64}$/.test(r)).slice(0, 5000);
+  const include = [...new Set(refs(body?.include))], exclude = [...new Set(refs(body?.exclude))].filter((r) => !include.includes(r));
+  await writeFile(SUMMARY_CHOICES_FILE, JSON.stringify({ include, exclude, changed: new Date().toISOString() }, null, 2));
+  lastSummary = null;
+  await audit(`SUMMARY\tchoices\t${include.length} in\t${exclude.length} out\t${req.remoteLogin || 'local'}`);
+  return { include: include.length, exclude: exclude.length };
 });
 // The FHIR document Bundle, to import into another system
 app.get('/api/summary/fhir', async (req, reply) => {

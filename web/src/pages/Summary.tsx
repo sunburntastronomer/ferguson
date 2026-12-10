@@ -4,9 +4,12 @@ import { href } from '../router';
 
 interface Issue { severity: string; text: string; where: string; ref: string | null }
 interface Check { profilesInstalled: boolean; issues: Issue[] }
+interface Item { ref: string; label: string; when: string; included: boolean; rule: string | null; yours: boolean }
+interface Curation { key: string; title: string; items: Item[] }
 interface Loaded {
   bundle: fhir4.Bundle;
   notes: string[];
+  curation: Curation[];
   files: { json: string; pdf: string };
 }
 
@@ -123,6 +126,8 @@ export function Summary() {
         )}
       </div>
 
+      <Choose curation={data.data.curation} onSaved={() => { setCheck({}); setNonce(nonce + 1); }} />
+
       {(check.result || check.error) && (
         <div className="card">
           <h2>Profile check</h2>
@@ -172,5 +177,79 @@ function IssueList({ title, issues, open }: { title: string; issues: Issue[]; op
         </tbody>
       </table>
     </details>
+  );
+}
+
+/**
+ * What goes in: every entry the summary could hold, ticked if it is in. The usual rules choose first (status, how recent,
+ * routine or not); the person can tick back anything they left out and untick anything they put in. Saved for next time.
+ */
+function Choose({ curation, onSaved }: { curation: Curation[]; onSaved: () => void }) {
+  const start = useMemo(() => new Map(curation.flatMap((s) => s.items.map((i) => [i.ref, i.included] as const))), [curation]);
+  const [want, setWant] = useState(start);
+  useEffect(() => setWant(start), [start]);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState('');
+  const items = curation.flatMap((s) => s.items);
+  const changed = items.filter((i) => want.get(i.ref) !== i.included).length;
+  const yours = items.filter((i) => i.yours).length;
+
+  const save = async (reset: boolean) => {
+    setSaving(true);
+    setError('');
+    // A choice is kept only where it differs from the usual rules
+    const include = reset ? [] : items.filter((i) => i.rule && want.get(i.ref)).map((i) => i.ref);
+    const exclude = reset ? [] : items.filter((i) => !i.rule && !want.get(i.ref)).map((i) => i.ref);
+    try {
+      const r = await fetch('/api/summary/choices', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ include, exclude }) });
+      if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error ?? `HTTP ${r.status}`);
+      onSaved();
+    } catch (e) { setError(`Your choices weren't saved: ${(e as Error).message}`); }
+    setSaving(false);
+  };
+  if (!items.length) return null;
+
+  return (
+    <div className="card">
+      <details className="fold">
+        <summary><h2>Choose what goes in</h2></summary>
+        <p className="small">A patient summary holds what matters now, not your whole history. These usual rules choose first:
+          current problems, allergies and medicines, plus medicines stopped in the last few months; the latest result of each test from the last year;
+          the latest flu vaccine and every other dose; major procedures however old, routine ones only if recent; and past problems, except short illnesses
+          that ended years ago. Untick anything you'd rather leave out, or tick something the rules left out. Your choices are kept for next time.</p>
+        {curation.map((s) => {
+          const inCount = s.items.filter((i) => want.get(i.ref)).length;
+          return (
+            <details key={s.key}>
+              <summary>{s.title}: {inCount} in{s.items.length > inCount ? `, ${s.items.length - inCount} left out` : ''}</summary>
+              <table className="list">
+                <tbody>
+                  {s.items.map((i) => (
+                    <tr key={i.ref}>
+                      <td style={{ width: 28 }}>
+                        <input type="checkbox" aria-label={`Include ${i.label}`} checked={!!want.get(i.ref)} disabled={saving}
+                          onChange={(e) => setWant((w) => new Map(w).set(i.ref, e.target.checked))} />
+                      </td>
+                      <td className="small">
+                        {i.label}{i.when && <span className="muted"> · {i.when}</span>}
+                        {i.yours && <span className="tag rec">your choice</span>}
+                        {i.rule && <div className="muted">{i.rule}</div>}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </details>
+          );
+        })}
+        <p>
+          <button type="button" className="btn" disabled={saving || changed === 0} onClick={() => save(false)}>
+            {saving ? 'Making the summary again…' : changed ? `Save ${changed} change${changed === 1 ? '' : 's'} and make again` : 'No changes'}
+          </button>{' '}
+          {yours > 0 && <button type="button" className="btn ghost" disabled={saving} onClick={() => save(true)}>Go back to the usual rules</button>}
+        </p>
+        {error && <p className="err small">{error}</p>}
+      </details>
+    </div>
   );
 }

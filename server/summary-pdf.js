@@ -12,7 +12,8 @@ export function plain(s) {
 // Share of the page width for each column, by the number of columns (wider first column: names)
 const WIDTHS = { 2: [0.7, 0.3], 3: [0.4, 0.2, 0.4], 4: [0.36, 0.24, 0.2, 0.2], 5: [0.3, 0.2, 0.22, 0.1, 0.18] };
 const COLS = { 'Problem|From|To|Status': [0.46, 0.18, 0.18, 0.18], 'Report|Date|Conclusion': [0.28, 0.14, 0.58], 'Procedure|Date|Notes': [0.34, 0.16, 0.5],
-  'Medicine|Guidance|Action': [0.22, 0.5, 0.28], 'Medicine|Dose|Since|For': [0.3, 0.32, 0.14, 0.24] };
+  'Medicine|Guidance|Action': [0.22, 0.5, 0.28], 'Medicine|Dose|Since|For': [0.3, 0.32, 0.14, 0.24],
+  'Medicine|Dose|Stopped|For': [0.3, 0.32, 0.14, 0.24] };
 
 /** @returns {Promise<Buffer>} */
 export function renderPdf(view) {

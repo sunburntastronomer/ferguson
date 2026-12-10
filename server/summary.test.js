@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from '../demo/seed.mjs';
-import { gather, assemble, notesFor, fileName, SECTIONS, vitalName } from './summary.js';
+import { gather, assemble, notesFor, fileName, SECTIONS, vitalName, rulesFrom, RULES } from './summary.js';
 import { renderPdf, plain } from './summary-pdf.js';
 
 const NOW = Date.UTC(2026, 11, 10, 1, 0, 0);
@@ -32,8 +32,8 @@ function demoReader(resources) {
 let n = 0;
 const uuid = () => `00000000-0000-4000-8000-${String(++n).padStart(12, '0')}`;
 
-async function summary(resources = build(NOW)) {
-  const g = await gather(demoReader(resources), { now: NOW });
+async function summary(resources = build(NOW), opts = {}) {
+  const g = await gather(demoReader(resources), { now: NOW, ...opts });
   return { g, ...assemble(g, { now: NOW, uuid }) };
 }
 
@@ -95,8 +95,8 @@ test('sections hold what the demo patient has', async () => {
   const sec = (k) => view.sections.find((s) => s.key === k);
   assert.deepEqual(sec('medications').blocks[0].rows.map((r) => r[0]), ['Perindopril 5 mg tablet', 'Atorvastatin 20 mg tablet', 'Omeprazole 20 mg capsule', 'Ferrous sulfate 325 mg modified release tablet']);
   assert.ok(sec('problems').blocks[0].rows.some((r) => r[0] === 'Obstructive sleep apnoea'));
-  assert.ok(sec('past').blocks[0].rows.some((r) => r[0] === 'Broken left wrist'));
-  assert.ok(sec('immunizations').blocks[0].rows.length >= 5);
+  assert.equal(sec('past'), undefined, 'the broken wrist, a short illness long ago, is left out by the rules');
+  assert.deepEqual(sec('immunizations').blocks[0].rows.map((r) => r[0]).sort(), ['COVID-19 vaccine', 'COVID-19 vaccine', 'Influenza vaccine', 'Tetanus and diphtheria booster']);
   const results = sec('results').blocks;
   assert.ok(results[0].rows.length >= 15 && results[0].rows.length <= 25, 'one row per test');
   assert.ok(results.some((b) => b.caption === 'Genomic results'));
@@ -217,3 +217,66 @@ test('the CPAP device name drops the article site.json uses in sentences', async
   const g2 = await gather(demoReader(build(NOW)), { now: NOW, cpapDevice: 'your CPAP machine' });
   assert.equal(g2.sections.devices[0].device.display, 'CPAP machine');
 });
+
+// ---------- what goes in (issue #14) ----------
+const DAY = 86400000;
+const ago = (days) => new Date(NOW - days * DAY).toISOString().slice(0, 10);
+function withExtras() {
+  const res = build(NOW);
+  const subject = { reference: `Patient/${res.find((r) => r.resourceType === 'Patient').id}` };
+  res.push({ resourceType: 'Procedure', id: 'old-blood-test', status: 'completed', code: { text: 'Blood test' }, subject, performedDateTime: ago(900) });
+  res.push({ resourceType: 'Procedure', id: 'new-blood-test', status: 'completed', code: { text: 'Blood test' }, subject, performedDateTime: ago(40) });
+  return res;
+}
+const item = (g, ref) => g.curation.flatMap((s) => s.items).find((i) => i.ref === ref);
+const refOfName = (g, key, name) => g.curation.find((s) => s.key === key)?.items.find((i) => i.label === name)?.ref;
+
+test('the usual rules: recent courses in, old courses, old flu doses, old routine procedures and short past illnesses out, each with a reason', async () => {
+  const { g, view } = await summary(withExtras());
+  const sec = (k) => view.sections.find((s) => s.key === k);
+  const meds = sec('medications').blocks;
+  assert.equal(meds[1].caption, 'Stopped recently');
+  assert.deepEqual(meds[1].rows.map((r) => r[0]), ['Prednisolone 25 mg tablet']);
+  assert.equal(meds[1].rows[0][2], fmtDay(ago(60)));
+  const amox = g.curation.find((s) => s.key === 'medications').items.find((i) => i.label === 'Amoxicillin 500 mg capsule');
+  assert.equal(amox.included, false);
+  assert.match(amox.rule, /Stopped more than 6 months ago/);
+  const flu = g.curation.find((s) => s.key === 'immunizations').items.filter((i) => i.label === 'Influenza vaccine');
+  assert.equal(flu.filter((i) => i.included).length, 1);
+  assert.ok(flu.filter((i) => !i.included).every((i) => /only the latest/.test(i.rule)));
+  assert.equal(item(g, 'Procedure/old-blood-test').included, false);
+  assert.equal(item(g, 'Procedure/new-blood-test').included, true);
+  assert.ok(sec('procedures').blocks[0].rows.some((r) => r[0] === 'Colonoscopy'), 'a major procedure stays, however old');
+  const wrist = g.curation.find((s) => s.key === 'past').items[0];
+  assert.equal(wrist.label, 'Broken left wrist');
+  assert.match(wrist.rule, /short illness/);
+  assert.ok(g.labLatest.every((o) => (o.effectiveDateTime ?? '').slice(0, 10) >= ago(366)), 'results in the summary are from the last 12 months');
+  assert.ok(notesFor(g).some((n) => /left out by the usual rules/.test(n)));
+});
+
+test('the person\'s own choices win: an entry left out can be put in, and one put in can be taken out with what only it pointed at', async () => {
+  const base = await summary(withExtras());
+  const wrist = refOfName(base.g, 'past', 'Broken left wrist');
+  const perindopril = refOfName(base.g, 'medications', 'Perindopril 5 mg tablet');
+  const { g, view, bundle } = await summary(withExtras(), { choices: { include: [wrist], exclude: [perindopril] } });
+  assert.ok(view.sections.find((s) => s.key === 'past').blocks[0].rows.some((r) => r[0] === 'Broken left wrist'));
+  assert.ok(!view.sections.find((s) => s.key === 'medications').blocks[0].rows.some((r) => r[0] === 'Perindopril 5 mg tablet'));
+  assert.equal(item(g, wrist).yours, true);
+  assert.equal(item(g, perindopril).included, false);
+  assert.ok(!bundle.entry.some((e) => e.resource.resourceType === 'MedicationStatement' && /Perindopril/.test(e.resource.medicationCodeableConcept?.text ?? '')));
+  assert.ok(notesFor(g).some((n) => /your own choice/.test(n)));
+});
+
+test('site.json can change the numbers, and anything else in it is ignored', () => {
+  assert.deepEqual(rulesFrom(undefined), RULES);
+  const r = rulesFrom({ resultsMonths: 6, stoppedMedicineMonths: '3', pastIllnessYears: -1, colour: 'red' });
+  assert.equal(r.resultsMonths, 6);
+  assert.equal(r.stoppedMedicineMonths, 3);
+  assert.equal(r.pastIllnessYears, RULES.pastIllnessYears);
+  assert.ok(!('colour' in r));
+});
+
+function fmtDay(d) {
+  const [y, m, day] = d.split('-');
+  return `${Number(day)} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(m) - 1]} ${y}`;
+}

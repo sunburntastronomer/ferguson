@@ -63,6 +63,7 @@ export function build(now = Date.now()) {
   taking(mOme, 'One capsule before breakfast', '2018-11-15', reflux, 3);
   taking(mFer, 'One tablet every second day with orange juice', '2021-06-25', iron, 4);
   taking(mAmo, 'One capsule three times a day for 7 days', day(410), null, 0, 'completed', day(403));
+  taking(mPred, 'One tablet each morning for 5 days', day(65), null, 0, 'completed', day(60)); // stopped recently: still goes in the Patient summary
   const script = (m, ago, dose, by = gp, repeats = 0) => add({ resourceType: 'MedicationRequest', status: 'completed', intent: 'order', medicationReference: ref(m, m.code.text), subject, authoredOn: day(ago), requester: who(by),
     dosageInstruction: [{ text: dose }], dispenseRequest: { numberOfRepeatsAllowed: repeats, quantity: { value: 30 } } });
   for (let ago = 3300; ago > 0; ago -= 182) { script(mPer, ago + 3, 'One tablet each morning', gp, 5); if (ago < 3000) script(mAto, ago, 'One tablet at night', gp, 5); if (ago < 2500) script(mOme, ago - 2, 'One capsule before breakfast', gp, 5); }
