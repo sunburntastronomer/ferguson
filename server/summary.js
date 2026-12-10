@@ -220,7 +220,9 @@ export async function gather(fhir, { now = Date.now(), cpapDevice } = {}) {
   const made = [];
   if (!deviceUses.length && cpapFirst[0] && cpapLast[0]) {
     const last = cpapLast[0];
-    const name = (cpapDevice && !/^your /i.test(cpapDevice) ? cpapDevice : '') || last.device?.display || 'CPAP machine';
+    // site.json words it for a sentence ("the ResMed AirSense 11"); a device name has no article, and "your CPAP machine" is the unset default
+    const fromSite = /^your /i.test(cpapDevice ?? '') ? '' : String(cpapDevice ?? '').replace(/^(the|my)\s+/i, '').trim();
+    const name = fromSite || last.device?.display || 'CPAP machine';
     const settings = last.component?.find((x) => has(x.code?.coding, 'urn:x-health-portal:measure', 'settings') || x.code?.text === 'Settings')?.valueString;
     const osa = problems.find((c) => has(c.code?.coding, SCT, '78275009'));
     const device = { resourceType: 'Device', id: 'ferguson-cpap', status: 'active', deviceName: [{ name, type: 'user-friendly-name' }],
@@ -228,7 +230,7 @@ export async function gather(fhir, { now = Date.now(), cpapDevice } = {}) {
     sections.devices.push({ resourceType: 'DeviceUseStatement', id: 'ferguson-cpap', status: 'active', subject: { reference: `Patient/${patient.id}` },
       timingPeriod: { start: obsDate(cpapFirst[0]) }, device: { reference: 'Device/ferguson-cpap', display: name },
       ...(osa ? { reasonReference: [{ reference: `Condition/${osa.id}`, display: textOf(osa.code) }] } : {}),
-      note: [{ text: `Used nightly; the latest night on record is ${fmtDate(obsDate(last))}.${settings ? ` Settings: ${settings}.` : ''}` }] });
+      note: [{ text: `Nights on record from ${fmtDate(obsDate(cpapFirst[0]))} to ${fmtDate(obsDate(last))}.${settings ? ` Latest settings: ${settings}.` : ''}` }] });
     made.push(device);
   }
 

@@ -191,7 +191,7 @@ test('CPAP nights make a Medical devices entry, with its Device, for the sleep a
   assert.equal(dev.type.coding[0].code, '702172008');
   const reason = bundle.entry.find((e) => e.fullUrl === dus.reasonReference?.[0]?.reference)?.resource;
   assert.equal(reason?.code.coding[0].code, '78275009');
-  assert.match(dus.note[0].text, /Settings: /);
+  assert.match(dus.note[0].text, /^Nights on record from .+ to .+\. Latest settings: /);
   const rows = view.sections.find((s) => s.key === 'devices').blocks[0].rows;
   assert.equal(rows.length, 1);
 });
@@ -209,4 +209,11 @@ test('vital sign names keep the record’s own words, and AU extension SNOMED co
   assert.ok(sct.filter(isAu).length >= 4);
   for (const c of sct.filter(isAu)) assert.equal(c.version, 'http://snomed.info/sct/32506021000036107');
   for (const c of sct.filter((x) => !isAu(x))) assert.equal(c.version, undefined);
+});
+
+test('the CPAP device name drops the article site.json uses in sentences', async () => {
+  const g = await gather(demoReader(build(NOW)), { now: NOW, cpapDevice: 'the ResMed AirSense 11' });
+  assert.equal(g.sections.devices[0].device.display, 'ResMed AirSense 11');
+  const g2 = await gather(demoReader(build(NOW)), { now: NOW, cpapDevice: 'your CPAP machine' });
+  assert.equal(g2.sections.devices[0].device.display, 'CPAP machine');
 });
