@@ -53,6 +53,7 @@ services:
       CONNECTOR_WRITES: "false"
       TAILSCALE_LOGINS: ${TAILSCALE_LOGINS:-}
       CLAUDE_MONTHLY_CAP_USD: ${CLAUDE_MONTHLY_CAP_USD:-10}
+      TERMINOLOGY_BASE: ${TERMINOLOGY_BASE:-https://tx.ontoserver.csiro.au/fhir}
     volumes:
       - ../config:/config:ro        # your own settings; anything missing falls back to config.example
       - ./data:/data                # inbox, audit log, Data to check list

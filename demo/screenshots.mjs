@@ -10,7 +10,7 @@ const SHOTS = [
   ['home', '/'], ['patient-summary', '/summary'], ['pathology-results', '/results'], ['trend', '/trend?k=loinc:2276-4'], ['genomic-tests', '/genomics'], ['gene', `/gene?id=${gene}`],
   ['diagnostic-imaging', '/reports'], ['report', `/doc?t=DiagnosticReport&id=${ct}`], ['observations', '/observations'], ['activity', '/activity'], ['activity-cpap', '/activity?at=cpap'],
   ['care-plan', '/care'], ['medications', '/medications'], ['allergies', '/allergies'], ['timeline', '/timeline'], ['illness-heatmap', '/heatmap'], ['conditions', '/conditions'],
-  ['doctors-and-clinics', '/people'], ['documents-to-file', '/import'], ['data-to-check', '/quality'], ['search', '/search?q=iron'], ['settings', '/settings'], ['about', '/about'],
+  ['doctors-and-clinics', '/people'], ['documents-to-file', '/import'], ['data-to-check', '/quality'], ['look-up-a-code', '/codes?kind=loinc-lab&q=ferritin&code=2276-4'], ['search', '/search?q=iron'], ['settings', '/settings'], ['about', '/about'],
 ];
 // CPAP moved from Activity to Medical devices
 SHOTS.splice(SHOTS.findIndex(([n]) => n === 'activity-cpap'), 1, ['medical-devices', '/devices']);

@@ -10,6 +10,7 @@ There are two places to set things. Neither is ever committed.
 | `PORTAL_WRITES` | `true` | `false` makes the portal read-only |
 | `TAILSCALE_LOGINS` | empty | Tailscale logins allowed in remotely, comma separated. Empty means localhost only |
 | `CLAUDE_MONTHLY_CAP_USD` | `10` | Spending limit per calendar month for reading documents with Claude |
+| `TERMINOLOGY_BASE` | `https://tx.ontoserver.csiro.au/fhir` | FHIR terminology server used by Look up a code. It must hold SNOMED CT-AU (with AMT) and LOINC. Point it at your own Ontoserver if you have one |
 
 The portal also understands `CLAUDE_MODEL`, `CLAUDE_PRICE_IN`, `CLAUDE_PRICE_OUT` (US dollars per million tokens, used for the cap), `CLAUDE_KEY_FILE`, `BACKUP_LOG`, `CONFIG_DIR`, `DATA_DIR` and `PORT`. Add them under `portal: environment:` in the compose file if you need them.
 
