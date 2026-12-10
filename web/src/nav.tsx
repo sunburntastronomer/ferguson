@@ -76,19 +76,24 @@ export function useSticky<T>(key: string, initial: T): [T, (v: T | ((p: T) => T)
   return [v, setV];
 }
 
+/** Leave this page for the one you came from, or for `fallback` when it was opened directly (a link, a bookmark). */
+export function goBack(fallback: string) {
+  const idx = (history.state as { idx?: number } | null)?.idx ?? 0;
+  if (idx > 0) history.back(); else location.hash = fallback;
+}
+
 /** Back to where you were, and Previous / Next through the list you came from. Shown above detail pages. */
 export function BackBar({ path }: { path: string }) {
   if (!DETAIL.includes(path) && path !== '/new') return null;
   const seq = ss.get<{ from: string; items: string[] } | null>('nav:seq', null);
   const here = norm(location.hash);
   const i = seq ? seq.items.findIndex((h) => norm(h) === here) : -1;
-  const idx = (history.state as { idx?: number } | null)?.idx ?? 0;
   const fallback = path === '/trend' ? '#/results' : path === '/doc' ? '#/timeline' : '#/';
   const from = i >= 0 ? LABEL[pathOf(seq!.from)] : undefined;
   const go = (h: string) => location.replace(h); // replaces this step, so Back still returns to the list
   return (
     <div className="backbar">
-      <button type="button" className="btn ghost small" onClick={() => (idx > 0 ? history.back() : (location.hash = fallback))}>‹ Back{from ? ` to ${from}` : ''}</button>
+      <button type="button" className="btn ghost small" onClick={() => goBack(fallback)}>‹ Back{from ? ` to ${from}` : ''}</button>
       {i >= 0 && seq!.items.length > 1 && (
         <span className="backbar-step">
           <button type="button" className="btn ghost small" disabled={i === 0} onClick={() => go(seq!.items[i - 1])}>‹ Previous</button>

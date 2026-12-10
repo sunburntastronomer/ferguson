@@ -84,7 +84,7 @@ export function App() {
   else if (path === '/settings') page = <Settings />;
   else if (path === '/about') page = <AboutApp />;
   else if (path === '/observations') page = <Results key="obs" obs />;
-  else if (path === '/file') page = <FileView id={params.get('id') ?? ''} />;
+  else if (path === '/file') page = <FileView id={params.get('id') ?? undefined} src={params.get('src') ?? undefined} title={params.get('title') ?? undefined} />;
   else if (path === '/genomics') page = <Genomics />;
   else if (path === '/gene') page = <Gene id={params.get('id') ?? ''} />;
   else if (path === '/reports') page = <Reports key="img" />;

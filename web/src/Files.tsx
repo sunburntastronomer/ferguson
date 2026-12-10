@@ -90,7 +90,10 @@ export function Files({ target, date, kind, name }: { target: string; date?: str
                   <button type="button" className="btn ghost small" onClick={() => remove(d.id!)}>Remove</button>
                 </span>
               </div>
-              {open === d.id && <iframe className="pdf" src={`/api/file/${d.id}`} title={d.description ?? 'Attached file'} />}
+              {open === d.id && <>
+                <iframe className="pdf" src={`/api/file/${d.id}`} title={d.description ?? 'Attached file'} />
+                <button type="button" className="btn small" onClick={() => setOpen(null)}>✕ Close file</button>
+              </>}
             </div>
           ))}
         </div>
