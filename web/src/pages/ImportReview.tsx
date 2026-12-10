@@ -62,6 +62,7 @@ export function ImportReview() {
       <div className="toolbar">
         <h1>Documents to file</h1>
         <button type="button" className="btn ghost" onClick={() => pick.current?.click()}>Add a document</button>
+        <a className="btn ghost" href="#/fhir-import">Import a FHIR file</a>
         <input ref={pick} type="file" accept="application/pdf,image/*" multiple hidden onChange={(e) => upload(e.target.files)} />
       </div>
       <p className="muted small">Documents you share from your phone, or add here, wait in this list. Nothing joins your record until you add it. If a document is for a result, scan or report you already have, choose that under "Belongs to" and the file is attached there. Otherwise it is filed as a new document you can open and search for. {reader.data?.ready
