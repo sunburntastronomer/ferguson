@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
+import { DEVICE_KINDS } from './Devices';
 import { cached, clearCache, history, read, reportQuality, save, searchAll, validate, type Issue } from '../fhir';
 import { fmtDate, testKeyOf } from '../data';
 import { useLoad } from '../useLoad';
@@ -86,6 +87,8 @@ function rangeBound(which: 'low' | 'high', label: string): Field {
 function withCurrent(options: [string, string][], current: string): [string, string][] {
   return options.some(([v]) => v === current) ? options : [...options, [current, current]];
 }
+
+TYPE_LABEL.Device = 'device';
 
 export function fieldsFor(r: R): Field[] {
   const T = r.resourceType as string;
@@ -226,6 +229,39 @@ export function fieldsFor(r: R): Field[] {
     ];
   }
 
+  if (T === 'Device') {
+    const SCT = 'http://snomed.info/sct';
+    const main = (x: R) => x.deviceName?.find((n: R) => n.type === 'user-friendly-name');
+    return [
+      { key: 'name', label: 'Name', kind: 'text', path: 'Device.deviceName', wide: true, help: 'What you call it, such as "ResMed AirSense 11" or "Apple Watch"',
+        get: (x) => main(x)?.name ?? '',
+        set: (x, v) => {
+          const rest = (x.deviceName ?? []).filter((n: R) => n !== main(x));
+          x.deviceName = v.trim() ? [{ name: v.trim(), type: 'user-friendly-name' }, ...rest] : rest;
+        } },
+      { key: 'kind', label: 'Kind', kind: 'select', path: 'Device.type', options: withCurrent([['', 'Not stated'], ...DEVICE_KINDS.map(([k]) => [k, k] as [string, string])], r.type?.text ?? ''),
+        get: (x) => x.type?.text ?? '',
+        set: (x, v) => {
+          const k = DEVICE_KINDS.find(([l]) => l === v);
+          if (!v) delete x.type; else x.type = { ...(k?.[1] ? { coding: [{ system: SCT, code: k[1], display: k[2] }] } : {}), text: v };
+        } },
+      { key: 'maker', label: 'Maker', kind: 'text', path: 'Device.manufacturer', get: (x) => x.manufacturer ?? '', set: (x, v) => setOrDelete(x, 'manufacturer', v.trim()) },
+      { key: 'model', label: 'Model', kind: 'text', path: 'Device.modelNumber', get: (x) => x.modelNumber ?? '', set: (x, v) => setOrDelete(x, 'modelNumber', v.trim()) },
+      { key: 'serial', label: 'Serial number', kind: 'text', path: 'Device.serialNumber', get: (x) => x.serialNumber ?? '', set: (x, v) => setOrDelete(x, 'serialNumber', v.trim()) },
+      { key: 'status', label: 'Status', kind: 'select', path: 'Device.status', options: withCurrent([['active', 'In use'], ['inactive', 'No longer used']], r.status ?? 'active'),
+        get: (x) => x.status ?? '', set: (x, v) => { x.status = v; } },
+      { key: 'aliases', label: 'Its readings come in as', kind: 'text', path: 'Device.deviceName', wide: true,
+        help: 'The device name your loaded readings carry, such as "Watch" or "CPAP machine", so they are shown with this device. Separate several with commas.',
+        get: (x) => (x.deviceName ?? []).filter((n: R) => n.type !== 'user-friendly-name').map((n: R) => n.name).join(', '),
+        set: (x, v) => {
+          const keep = (x.deviceName ?? []).filter((n: R) => n.type === 'user-friendly-name');
+          x.deviceName = [...keep, ...v.split(',').map((t) => t.trim()).filter(Boolean).map((name) => ({ name, type: 'other' }))];
+        } },
+      note, notes,
+    ];
+  }
+
+
   if (T === 'Encounter') {
     return [
       { key: 'start', label: 'Date', kind: 'date', path: 'Encounter.period',
@@ -262,6 +298,7 @@ function title(r: R): string {
     case 'DiagnosticReport': return r.code?.text ?? 'Report';
     case 'Condition': return r.code?.text ?? 'Condition';
     case 'Immunization': return `${r.vaccineCode?.text ?? 'Immunisation'}${r.occurrenceDateTime ? `, ${fmtDate(r.occurrenceDateTime)}` : ''}`;
+    case 'Device': return r.deviceName?.find((n: R) => n.type === 'user-friendly-name')?.name ?? r.deviceName?.[0]?.name ?? 'Device';
     case 'Encounter': return `Visit${r.period?.start ? ` on ${fmtDate(r.period.start)}` : ''}${r.participant?.[0]?.individual?.display ? ` with ${r.participant[0].individual.display}` : ''}`;
     default: return r.resourceType;
   }
@@ -269,6 +306,7 @@ function title(r: R): string {
 function backLink(r: R): { to: string; label: string } {
   switch (r.resourceType) {
     case 'Observation': if (isGenomic(r)) return { to: '#/genomics', label: 'Back to Genomic tests' }; return r.code ? { to: href('/trend', { k: testKeyOf(r).key }), label: 'Back to the chart' } : { to: '#/results', label: 'Back to Pathology results' };
+    case 'Device': return { to: '#/devices', label: 'Back to Medical devices' };
     case 'MedicationStatement': return { to: '#/medications', label: 'Back to Medications' };
     case 'DiagnosticReport': return { to: href('/doc', { t: 'DiagnosticReport', id: r.id }), label: 'Back to the report' };
     case 'Encounter': return { to: '#/timeline', label: 'Back to Timeline' };
@@ -290,6 +328,7 @@ function narrative(r: R): string | undefined {
     case 'Condition': return r.code?.text;
     case 'Immunization': return `${r.vaccineCode?.text ?? ''} given ${r.occurrenceDateTime ?? ''}`.trim();
     case 'MedicationStatement': return `${r.medicationCodeableConcept?.text ?? ''} ${r.dosage?.[0]?.text ?? ''}`.trim();
+    case 'Device': return [r.deviceName?.find((n: R) => n.type === 'user-friendly-name')?.name, r.type?.text, r.manufacturer, r.modelNumber].filter(Boolean).join(', ');
     default: return undefined;
   }
 }
@@ -325,6 +364,10 @@ async function template(type: string, like?: string): Promise<R> {
       component: o.component?.map((c: R) => ({ code: c.code, valueQuantity: blank(c.valueQuantity) })),
       referenceRange: o.referenceRange,
     });
+  }
+  if (type === 'Device') {
+    // From "Record this device": the name its readings carry is kept, so they stay linked
+    return { resourceType: type, status: 'active', patient: subject, ...(like ? { deviceName: [{ name: like, type: 'user-friendly-name' }, { name: like, type: 'other' }] } : {}) };
   }
   if (type === 'MedicationStatement') {
     return { resourceType: type, meta: { profile: [`${AU}au-core-medicationstatement`] }, status: 'active', subject, dateAsserted: today, informationSource: subject };
@@ -374,7 +417,8 @@ export function Edit({ type, id, like }: { type: string; id?: string; like?: str
   if (!fields.length) return <p>This kind of record can't be edited here yet. <a href="#/">Home</a></p>;
 
   const shown = fields.filter((f) => !f.hidden);
-  const dirty = shown.some((f) => f.set && (values[f.key] ?? '') !== (initial[f.key] ?? ''));
+  // A new record may already be filled in (such as a device named from its readings), so it can be added unchanged
+  const dirty = !id || shown.some((f) => f.set && (values[f.key] ?? '') !== (initial[f.key] ?? ''));
   const wrong = isError(original);
   const back = backLink(original);
 

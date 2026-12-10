@@ -134,7 +134,7 @@ export function CarePlan() {
             </div>
             {(now.length > 0 || planned.length > 0 || device) && (
               <ul className="care-items">
-                {device && <li><b>{device.split(' · ')[0]}</b><span className="muted"> · {device.split(' · ').slice(1).join(' · ')}</span><a className="small care-edit" href="#/activity?at=cpap">Nightly data</a></li>}
+                {device && <li><b>{device.split(' · ')[0]}</b><span className="muted"> · {device.split(' · ').slice(1).join(' · ')}</span><a className="small care-edit" href="#/devices?at=cpap">Nightly data</a></li>}
                 {now.map((s) => <TreatmentLine key={s.id} s={s} />)}
                 {planned.map((s) => <TreatmentLine key={s.id} s={s} planned />)}
               </ul>

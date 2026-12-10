@@ -25,7 +25,7 @@ function points(list: Obs[], second?: RegExp): Pt[] {
     .map((o) => ({ t: Date.parse(when(o)), date: when(o), v: o.valueQuantity!.value!, v2: second ? comp(o, second) : undefined, src: o.device?.display }));
 }
 
-const RANGES: { label: string; days: number | null }[] = [
+export const RANGES: { label: string; days: number | null }[] = [
   { label: '3 months', days: 92 }, { label: '1 year', days: 366 }, { label: '3 years', days: 1096 }, { label: 'All', days: null },
 ];
 const TEAL = '#2563eb', PURPLE = '#7c3aed', FAINT = 'rgba(37,99,235,0.28)';
@@ -235,7 +235,7 @@ function SimpleChart({ lines, unit, dp = 1, marks = [], zero, height = 250 }: { 
   return <EChart option={option} height={height} />;
 }
 
-function Cpap({ start }: { start: number }) {
+export function Cpap({ start }: { start: number }) {
   const data = useLoad(async () => {
     const [nights, changes] = await Promise.all([loadCode(`${MEASURE}|cpap-night`), loadCode(`${MEASURE}|cpap-settings-change`, 'code,effectiveDateTime,valueString,component,status')]);
     return { nights: nights.filter((o) => o.status !== 'entered-in-error'), changes: changes.filter((o) => o.status !== 'entered-in-error').sort((a, b) => when(a).localeCompare(when(b))) };
@@ -323,7 +323,7 @@ function Cpap({ start }: { start: number }) {
   );
 }
 
-function O2Ring({ start }: { start: number }) {
+export function O2Ring({ start }: { start: number }) {
   const data = useLoad(() => loadCode(`${MEASURE}|o2ring-night`), []);
   const nights = useMemo(() => (data.data ?? []).filter((o) => o.status !== 'entered-in-error' && Date.parse(when(o)) >= start && (pv(o, 'hours-worn') ?? 0) >= 1), [data.data, start]);
   if (!data.data?.length) return null;
@@ -331,7 +331,7 @@ function O2Ring({ start }: { start: number }) {
   const last = data.data[data.data.length - 1];
   const below = nights.map((o) => pv(o, 'minutes-below-90') ?? 0);
   return (
-    <section className="card">
+    <section className="card" id="o2ring">
       <div className="chart-head"><h2>Overnight oxygen</h2>
         <span className="muted small">{nights.length ? <>{nights.length} nights here · average {nice(mean(nights.map((o) => o.valueQuantity?.value ?? NaN)), 1)}% · ODI 4% average {nice(mean(nights.map((o) => pv(o, 'odi-4') ?? NaN).filter(Number.isFinite)), 1)} · {below.filter((m) => m >= 1).length} nights with a minute or more below 90%</> : `Nothing in this period. The latest night is ${fmtDate(when(last))}.`}</span></div>
       {nights.length > 0 && <>
@@ -351,6 +351,8 @@ function O2Ring({ start }: { start: number }) {
 }
 
 export function Activity({ at }: { at?: string }) {
+  // CPAP and oximetry moved to Medical devices: old links still arrive here
+  useEffect(() => { if (at === 'cpap' || at === 'o2ring') location.replace(`#/devices?at=${at}`); }, [at]);
   // Arriving from a Home tile: go to that part of the page once its charts have loaded
   useEffect(() => { if (!at) return; const t = setInterval(() => { const el = document.getElementById(at); if (el) { el.scrollIntoView(); clearInterval(t); } }, 300); const stop = setTimeout(() => clearInterval(t), 8000); return () => { clearInterval(t); clearTimeout(stop); }; }, [at]);
   const [days, setDays] = useSticky<number | null>('activity:days', 366);
@@ -368,8 +370,10 @@ export function Activity({ at }: { at?: string }) {
       <BloodPressure start={start} />
       {SPECS.slice(5).map((s) => <MetricCard key={s.code} s={s} start={start} />)}
       <Workouts start={start} />
-      <Cpap start={start} />
-      <O2Ring start={start} />
+      <section className="card">
+        <h2>CPAP and overnight oxygen</h2>
+        <p className="small">The nightly CPAP and oximeter data are on <a href="#/devices?at=cpap">Medical devices</a>, with the machines they came from.</p>
+      </section>
       <Ecgs />
     </>
   );

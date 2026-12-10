@@ -20,6 +20,7 @@ import { BackBar } from './nav';
 import { AboutApp } from './pages/AboutApp';
 import { Reports } from './pages/Reports';
 import { Gene, Genomics } from './pages/Genomics';
+import { Devices } from './pages/Devices';
 import { FileView } from './pages/FileView';
 import { Summary } from './pages/Summary';
 
@@ -31,6 +32,7 @@ const NAV: { path: string; label: string; ready: boolean }[] = [
   { path: '/reports', label: 'Diagnostic imaging', ready: true },
   { path: '/observations', label: 'Observations', ready: true },
   { path: '/activity', label: 'Activity, sleep and vitals', ready: true },
+  { path: '/devices', label: 'Medical devices', ready: true },
   { path: '/care', label: 'Care plan', ready: true },
   { path: '/medications', label: 'Medications', ready: true },
   { path: '/timeline', label: 'Timeline of visits', ready: true },
@@ -77,6 +79,7 @@ export function App() {
   else if (path === '/import') page = <ImportReview />;
   else if (path === '/timeline') page = <Timeline key={params.get('q') ?? ''} initialQ={params.get('q') ?? ''} />;
   else if (path === '/heatmap') page = <Heatmap />;
+  else if (path === '/devices') page = <Devices at={params.get('at') ?? undefined} />;
   else if (path === '/doc') page = <DocumentView type={params.get('t') ?? ''} id={params.get('id') ?? ''} />;
   else if (path === '/search') page = <Search q={params.get('q') ?? ''} />;
   else if (path === '/conditions') page = <Conditions />;

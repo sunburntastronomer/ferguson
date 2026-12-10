@@ -53,11 +53,16 @@ Measurements that are not lab tests, such as blood pressure taken at a visit.
 ![Observations](screens/observations.png)
 
 ## Activity, sleep and vitals
-Charts of resting heart rate, heart rate variability, sleep, blood oxygen, steps, weight and blood pressure from Apple Health; ECG recordings; and CPAP and overnight oximetry nights from SleepHQ, with every change of pressure marked.
+Charts of resting heart rate, heart rate variability, sleep, blood oxygen, steps, weight and blood pressure from Apple Health; and ECG recordings. CPAP and overnight oximetry are on Medical devices.
 
 ![Activity, sleep and vitals](screens/activity.png)
 
-![CPAP charts](screens/activity-cpap.png)
+## Medical devices
+The machines and gadgets that treat or measure you, such as a CPAP machine, a watch, scales or a blood pressure cuff. Record each one with its name, kind, maker, model, serial number and whether it is still in use, and the name its readings come in under (such as "Watch" or "CPAP machine"); its readings are then shown with it: how many, over what dates, which measures and where their charts are. Devices that readings come from but that you have not recorded yet are listed with a **Record this device** link. The CPAP charts (AHI, pressure, pressure changes, hours of use, mask leak) and overnight oxygen from the ring oximeter are on this page, with the machines they came from.
+
+Recording a device does not change the Patient summary: its Medical devices section is still made from the nightly CPAP data.
+
+![Medical devices](screens/medical-devices.png)
 
 ## Care plan
 Each current condition beside what is being done about it: medicines, devices, or the approach you have chosen.

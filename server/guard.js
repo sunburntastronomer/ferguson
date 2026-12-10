@@ -5,7 +5,7 @@ export const ALLOWED_TYPES = new Set([
   'Patient', 'Observation', 'DiagnosticReport', 'MedicationRequest', 'MedicationStatement', 'MedicationDispense',
   'Medication', 'Encounter', 'DocumentReference', 'ServiceRequest', 'Condition',
   'FamilyMemberHistory', 'Immunization', 'Practitioner', 'PractitionerRole', 'Organization',
-  'Provenance', 'AllergyIntolerance', 'Procedure', 'CarePlan',
+  'Provenance', 'AllergyIntolerance', 'Procedure', 'CarePlan', 'Device',
 ]);
 
 // Search parameters that change server behaviour rather than filter results.

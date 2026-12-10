@@ -12,6 +12,8 @@ const SHOTS = [
   ['care-plan', '/care'], ['medications', '/medications'], ['timeline', '/timeline'], ['illness-heatmap', '/heatmap'], ['conditions', '/conditions'],
   ['doctors-and-clinics', '/people'], ['documents-to-file', '/import'], ['data-to-check', '/quality'], ['search', '/search?q=iron'], ['settings', '/settings'], ['about', '/about'],
 ];
+// CPAP moved from Activity to Medical devices
+SHOTS.splice(SHOTS.findIndex(([n]) => n === 'activity-cpap'), 1, ['medical-devices', '/devices']);
 const b = await chromium.launch();
 const p = await b.newPage({ viewport: { width: 1300, height: 900 }, deviceScaleFactor: 1.5 });
 const errs = []; p.on('pageerror', (e) => errs.push(e.message));
