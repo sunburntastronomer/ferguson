@@ -420,6 +420,7 @@ const summaryReader = {
       if (!r.ok) throw new Error(`The FHIR server answered HTTP ${r.status} when asked for ${type}`);
       const b = await r.json();
       for (const e of b.entry ?? []) if (e.resource?.resourceType === type) out.push(e.resource);
+      if (Number(params._count) < 500) break; // a small count asks for the first few only, such as the latest
       // HAPI writes its public address into the link to the next page: swap in the address this container can reach
       url = b.link?.find((l) => l.relation === 'next')?.url?.split(FHIR_PUBLIC).join(FHIR_BASE) ?? null;
     }
@@ -433,8 +434,8 @@ const summaryReader = {
 let lastSummary = null;
 async function currentSummary(fresh) {
   if (!fresh && lastSummary && Date.now() - lastSummary.at < 15 * 60 * 1000) return lastSummary;
-  const g = await gather(summaryReader);
   const site = JSON.parse(await configText('site.json').catch(() => '{}'));
+  const g = await gather(summaryReader, { cpapDevice: site.cpapDevice });
   lastSummary = { at: Date.now(), ...assemble(g, { uuid: randomUUID, timeZone: site.timeZone || undefined }), notes: notesFor(g) };
   return lastSummary;
 }

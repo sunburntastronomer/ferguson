@@ -17,7 +17,7 @@ const COLS = { 'Problem|From|To|Status': [0.46, 0.18, 0.18, 0.18], 'Report|Date|
 /** @returns {Promise<Buffer>} */
 export function renderPdf(view) {
   const doc = new PDFDocument({ size: 'A4', margins: { top: 48, bottom: 56, left: 48, right: 48 }, bufferPages: true,
-    info: { Title: `${view.title}: ${view.patient.name}`, Author: view.patient.name, Creator: 'Ferguson', Subject: 'Australian Patient Summary (HL7 AU PS 1.0.0)' } });
+    info: { Title: view.title, Author: view.patient.name, Creator: 'Ferguson', Subject: 'Australian Patient Summary (HL7 AU PS 1.0.0)' } });
   const chunks = [];
   doc.on('data', (c) => chunks.push(c));
   const done = new Promise((resolve, reject) => { doc.on('end', () => resolve(Buffer.concat(chunks))); doc.on('error', reject); });

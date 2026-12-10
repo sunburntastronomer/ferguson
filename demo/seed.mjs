@@ -20,7 +20,7 @@ export function build(now = Date.now()) {
   const day = (ago) => new Date(now - ago * DAY).toISOString().slice(0, 10);
   const q = (value, unit, code = unit) => ({ value, unit, system: UCUM, code });
 
-  const patient = add({ resourceType: 'Patient', name: [{ text: 'Alex Example', family: 'Example', given: ['Alex'] }], gender: 'unknown', birthDate: '1968-04-12' });
+  const patient = add({ resourceType: 'Patient', name: [{ text: 'Alex Example', family: 'Example', given: ['Alex'] }], gender: 'male', birthDate: '1968-04-12' });
   const subject = ref(patient, 'Alex Example');
 
   // ---- people and places ----
@@ -43,7 +43,9 @@ export function build(now = Date.now()) {
   const reflux = cond('Gastro-oesophageal reflux', ['235595009', 'Gastro-oesophageal reflux disease'], '2018-11-09', gp);
   const iron = cond('Iron deficiency', ['35240004', 'Iron deficiency'], '2021-06-18', gp);
   cond('Seasonal hay fever', ['367498001', 'Seasonal allergic rhinitis'], '1995', gp);
-  cond('Broken left wrist', ['263199001', 'Fracture of distal end of radius'], '2012-07-03', gp, 'resolved', { abatementDateTime: '2012-09-20' });
+  cond('Broken left wrist', ['263199001', 'Fracture of distal end of radius'], '2012-07-03', gp, 'resolved', { abatementDateTime: '2012-09-20', bodySite: [{ coding: [{ system: SCT, code: '5951000', display: 'Structure of left wrist' }], text: 'Left wrist' }] });
+  // A small lung nodule found on CT, being watched with a repeat scan (Ferguson's care approach: monitor)
+  const nodule = cond('Lung nodule', ['427359005', 'Solitary nodule of lung'], day(785), gp, 'active', { extension: [{ url: 'urn:x-health-portal:care-approach', extension: [{ url: 'approach', valueCode: 'monitor' }, { url: 'note', valueString: 'Repeat CT chest every 12 months while it stays the same' }] }] });
 
   // ---- medicines ----
   // Current medicines carry their AMT (SNOMED CT-AU) medicinal product unit of use code, checked on the CSIRO Ontoserver
@@ -92,7 +94,7 @@ export function build(now = Date.now()) {
     ['Haemoglobin', '718-7', 'Hemoglobin [Mass/volume] in Blood', 'g/L', 130, 180, 148, 144, 0.02, 'dip'],
     ['White cell count', '6690-2', 'Leukocytes [#/volume] in Blood by Automated count', 'x10^9/L', 4, 11, 6.4, 6.8, 0.1],
     ['Platelets', '777-3', 'Platelets [#/volume] in Blood by Automated count', 'x10^9/L', 150, 450, 262, 248, 0.06],
-    ['Vitamin D', '14635-7', '25-hydroxyvitamin D3 [Moles/volume] in Serum or Plasma', 'nmol/L', 50, 150, 44, 78, 0.1],
+    ['Vitamin D', '68438-1', '25-Hydroxyvitamin D3+25-Hydroxyvitamin D2 [Moles/volume] in Serum or Plasma', 'nmol/L', 50, 150, 44, 78, 0.1],
     ['Vitamin B12', '14685-2', 'Cobalamin (Vitamin B12) [Moles/volume] in Serum or Plasma', 'pmol/L', 135, 650, 310, 355, 0.08],
     ['Creatinine', '14682-9', 'Creatinine [Moles/volume] in Serum or Plasma', 'umol/L', 60, 110, 82, 90, 0.04],
     ['Sodium', '2951-2', 'Sodium [Moles/volume] in Serum or Plasma', 'mmol/L', 135, 145, 140, 139, 0.008],
@@ -131,14 +133,17 @@ export function build(now = Date.now()) {
     context: { related: [ref(lastReport), ...lastResults.map((r) => ref(r))] } });
 
   // ---- imaging and other written reports ----
-  const report = (title, ago, by, conclusion, body) => add({ resourceType: 'DiagnosticReport', status: 'final', category: [{ coding: [{ system: 'http://terminology.hl7.org/CodeSystem/v2-0074', code: 'RAD' }] }],
-    code: { text: title }, subject, effectiveDateTime: day(ago), issued: `${day(ago - 1)}T09:00:00+10:00`, performer: [ref(by, by.name)], conclusion,
+  const report = (title, ago, by, conclusion, body, { codes = [], category = ['RAD', 'Radiology'], reason } = {}) => add({ resourceType: 'DiagnosticReport', status: 'final', category: [{ coding: [{ system: 'http://terminology.hl7.org/CodeSystem/v2-0074', code: category[0], display: category[1] }] }],
+    code: { ...(codes.length ? { coding: codes.map(([system, code, display]) => ({ system, code, display })) } : {}), text: title }, subject, ...(reason ? { extension: [{ url: 'http://hl7.org/fhir/StructureDefinition/workflow-reasonCode', valueCodeableConcept: { text: reason } }] } : {}), effectiveDateTime: day(ago), issued: `${day(ago - 1)}T09:00:00+10:00`, performer: [ref(by, by.name)], conclusion,
     presentedForm: [{ contentType: 'text/markdown; charset=utf-8', title, data: Buffer.from(`# ${title}\n\n*Made-up report for the Ferguson demo.*\n\n${body}\n\n**Conclusion:** ${conclusion}`).toString('base64') }] });
-  report('CT chest', 420, rad, 'No acute abnormality. A 3 mm nodule in the right lower lobe, unchanged from the earlier scan.', '**Technique:** Non-contrast CT of the chest.\n\n**Findings:** The lungs are clear apart from a 3 mm nodule in the right lower lobe, stable over 12 months. No pleural effusion. Heart size is normal.');
-  report('Ultrasound abdomen', 900, rad, 'Mild fatty change in the liver. Otherwise normal.', '**Findings:** The liver is mildly bright in keeping with fatty change. Gallbladder, pancreas, spleen and both kidneys appear normal.');
-  report('X-ray left knee', 1500, rad, 'Mild medial joint space narrowing.', '**Findings:** Mild narrowing of the medial joint space. No fracture or effusion.');
-  report('Echocardiogram', 650, sleepClinic, 'Normal heart size and pumping function.', '**Findings:** Normal left ventricular size and function, ejection fraction 62%. Valves are normal.');
-  report('Sleep study (polysomnography)', 2650, sleepClinic, 'Moderate obstructive sleep apnoea, AHI 22 events an hour.', '**Findings:** Total sleep time 6 h 10 min. Apnoea-hypopnoea index 22 an hour, worse on the back. Lowest oxygen saturation 84%.\n\n**Recommendation:** A trial of CPAP.');
+  const heart = org('Eastside Heart Clinic');
+  const CT_CHEST = [[SCT, '169069000', 'CT of chest'], [LOINC, '24627-2', 'CT Chest']];
+  report('CT chest', 785, rad, 'A 3 mm nodule in the right lower lobe. A repeat CT in 12 months is suggested.', '**Technique:** Non-contrast CT of the chest.\n\n**Findings:** A 3 mm solid nodule in the right lower lobe. The lungs are otherwise clear. No pleural effusion.\n\n**Recommendation:** Repeat CT in 12 months.', { codes: CT_CHEST, reason: 'Cough lasting several weeks' });
+  report('CT chest', 420, rad, 'No acute abnormality. A 3 mm nodule in the right lower lobe, unchanged from the earlier scan.', '**Technique:** Non-contrast CT of the chest.\n\n**Findings:** The lungs are clear apart from a 3 mm nodule in the right lower lobe, stable over 12 months. No pleural effusion. Heart size is normal.', { codes: CT_CHEST, reason: 'Follow-up of a right lower lobe lung nodule' });
+  report('Ultrasound abdomen', 900, rad, 'Mild fatty change in the liver. Otherwise normal.', '**Findings:** The liver is mildly bright in keeping with fatty change. Gallbladder, pancreas, spleen and both kidneys appear normal.', { codes: [[SCT, '45036003', 'Ultrasound of abdomen'], [LOINC, '24558-9', 'US Abdomen']], reason: 'Abnormal liver blood tests' });
+  report('X-ray left knee', 1500, rad, 'Mild medial joint space narrowing.', '**Findings:** Mild narrowing of the medial joint space. No fracture or effusion.', { codes: [[SCT, '74016001', 'Knee X-ray']], reason: 'Left knee pain' });
+  report('Echocardiogram', 650, heart, 'Normal heart size and pumping function.', '**Findings:** Normal left ventricular size and function, ejection fraction 62%. Valves are normal.', { codes: [[SCT, '40701008', 'Echocardiography'], [LOINC, '42148-7', 'US Heart']], category: ['CUS', 'Cardiac Ultrasound'], reason: 'Shortness of breath on exertion' });
+  report('Sleep study (polysomnography)', 2650, sleepClinic, 'Moderate obstructive sleep apnoea, AHI 22 events an hour.', '**Findings:** Total sleep time 6 h 10 min. Apnoea-hypopnoea index 22 an hour, worse on the back. Lowest oxygen saturation 84%.\n\n**Recommendation:** A trial of CPAP.', { codes: [[SCT, '60554003', 'Polysomnography']], category: ['OTH', 'Other'], reason: 'Snoring and daytime sleepiness' });
 
   // ---- visits, immunisations, history ----
   const visit = (ago, by, kind, summary) => add({ resourceType: 'Encounter', status: 'finished', class: { system: 'http://terminology.hl7.org/CodeSystem/v3-ActCode', code: 'AMB' }, subject,
@@ -157,25 +162,29 @@ export function build(now = Date.now()) {
     add({ resourceType: 'Observation', status: 'final', category: vital, code: { coding: [{ system: LOINC, code: '85354-9', display: 'Blood pressure panel with all children optional' }], text: 'Blood pressure' }, subject, effectiveDateTime: d, performer: at, component: [
       { code: { coding: [{ system: LOINC, code: '8480-6', display: 'Systolic blood pressure' }], text: 'Systolic' }, valueQuantity: { value: Math.round(jitter(130 + i * 1.5, 0.04)), unit: 'mmHg', system: UCUM, code: 'mm[Hg]' } },
       { code: { coding: [{ system: LOINC, code: '8462-4', display: 'Diastolic blood pressure' }], text: 'Diastolic' }, valueQuantity: { value: Math.round(jitter(81 + i * 0.6, 0.04)), unit: 'mmHg', system: UCUM, code: 'mm[Hg]' } }] });
-    add({ resourceType: 'Observation', status: 'final', category: vital, code: { coding: [{ system: LOINC, code: '29463-7', display: 'Body weight' }], text: 'Weight' }, subject, effectiveDateTime: d, performer: at, valueQuantity: q(round(jitter(82.5 + i * 0.5, 0.01), 1), 'kg') });
+    const kg = round(jitter(82.5 + i * 0.5, 0.01), 1);
+    add({ resourceType: 'Observation', status: 'final', category: vital, code: { coding: [{ system: LOINC, code: '29463-7', display: 'Body weight' }], text: 'Weight' }, subject, effectiveDateTime: d, performer: at, valueQuantity: q(kg, 'kg') });
+    add({ resourceType: 'Observation', status: 'final', category: vital, code: { coding: [{ system: LOINC, code: '8302-2', display: 'Body height' }], text: 'Height' }, subject, effectiveDateTime: d, performer: at, valueQuantity: q(178, 'cm') });
+    add({ resourceType: 'Observation', status: 'final', category: vital, code: { coding: [{ system: LOINC, code: '39156-5', display: 'Body mass index (BMI) [Ratio]' }], text: 'Body mass index' }, subject, effectiveDateTime: d, performer: at, valueQuantity: q(round(kg / 1.78 ** 2, 1), 'kg/m2', 'kg/m2') });
     add({ resourceType: 'Observation', status: 'final', category: vital, code: { coding: [{ system: LOINC, code: '8867-4', display: 'Heart rate' }], text: 'Heart rate' }, subject, effectiveDateTime: d, performer: at, valueQuantity: q(Math.round(jitter(66, 0.08)), 'beats/min', '/min') });
   }
   const vax = (text, code, ago) => add({ resourceType: 'Immunization', status: 'completed', vaccineCode: { coding: [{ system: SCT, code: code[0], display: code[1] }], text }, patient: subject, occurrenceDateTime: day(ago), primarySource: true, performer: [{ actor: who(gp) }] });
   for (let y = 0; y < 6; y++) vax('Influenza vaccine', ['1181000221105', 'Influenza virus antigen only vaccine product'], 240 + y * 365);
   vax('COVID-19 vaccine', ['1119349007', 'SARS-CoV-2 mRNA vaccine'], 600); vax('COVID-19 vaccine', ['1119349007', 'SARS-CoV-2 mRNA vaccine'], 1500); // vaccine codes are vaccine products (under 787859002), as the IPS vaccines value set asks
   vax('Tetanus and diphtheria booster', ['871826000', 'Clostridium tetani and Corynebacterium diphtheriae antigens only vaccine product'], 2300);
-  add({ resourceType: 'AllergyIntolerance', clinicalStatus: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical', code: 'active' }] }, code: { coding: [{ system: SCT, code: '387406002', display: 'Sulfonamide' }], text: 'Sulfonamide antibiotics' }, patient: subject,
+  add({ resourceType: 'AllergyIntolerance', clinicalStatus: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical', code: 'active' }] },
+    verificationStatus: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/allergyintolerance-verification', code: 'confirmed' }] }, type: 'allergy', criticality: 'low', recordedDate: '2009-05-14', code: { coding: [{ system: SCT, code: '387406002', display: 'Sulfonamide' }], text: 'Sulfonamide antibiotics' }, patient: subject,
     reaction: [{ manifestation: [{ coding: [{ system: SCT, code: '271807003', display: 'Rash' }], text: 'Rash' }] }] });
   add({ resourceType: 'FamilyMemberHistory', status: 'completed', patient: subject, relationship: { text: 'Father' }, deceasedBoolean: true, condition: [{ code: { text: 'Heart attack' }, onsetAge: { value: 62, unit: 'years' } }] });
   add({ resourceType: 'FamilyMemberHistory', status: 'completed', patient: subject, relationship: { text: 'Mother' }, condition: [{ code: { text: 'Type 2 diabetes' }, onsetAge: { value: 70, unit: 'years' } }] });
   add({ resourceType: 'Procedure', status: 'completed', code: { coding: [{ system: SCT, code: '73761001', display: 'Colonoscopy' }], text: 'Colonoscopy' }, subject, performedDateTime: day(1700), note: [{ text: 'Normal. Repeat in ten years.' }] });
-  add({ resourceType: 'ServiceRequest', status: 'active', intent: 'order', code: { text: 'Referral: follow-up CT chest in 12 months' }, subject, authoredOn: day(35), requester: who(gp), performer: [ref(rad, rad.name)] });
+  add({ resourceType: 'ServiceRequest', status: 'active', intent: 'order', code: { text: 'Referral: follow-up CT chest in 12 months' }, subject, authoredOn: day(35), reasonReference: [ref(nodule, 'Lung nodule')], requester: who(gp), performer: [ref(rad, rad.name)] });
 
   // ---- a pharmacogenomic report ----
   // Phenotypes carry their LOINC answer code; CYP genes also have a gene-specific phenotype code
   const PHENOTYPE = { 'Rapid Metabolizer': 'LA25390-8', 'Normal Metabolizer': 'LA25391-6', 'Intermediate Metabolizer': 'LA10317-8', 'Decreased Function': 'LA25395-7' };
-  const PHEN_CODE = { CYP2C19: ['79714-2', 'CYP2C19 gene product metabolic activity interpretation in Blood or Tissue Qualitative'], CYP2C9: ['79716-7', 'CYP2C9 gene product metabolic activity interpretation in Blood or Tissue Qualitative'], CYP2D6: ['79715-9', 'CYP2D6 gene product metabolic activity interpretation in Blood or Tissue Qualitative'] };
-  const geneObs = (gene, hgnc, full, genotype, phenotype) => add({ resourceType: 'Observation', status: 'final', identifier: [{ system: GX, value: `demo gene ${gene}` }],
+  const PHEN_CODE = { CYP2C19: ['79714-2', 'CYP2C19 gene product metabolic activity interpretation in Blood or Tissue Qualitative by Molecular genetics method'], CYP2C9: ['79716-7', 'CYP2C9 gene product metabolic activity interpretation in Blood or Tissue Qualitative by Molecular genetics method'], CYP2D6: ['79715-9', 'CYP2D6 gene product metabolic activity interpretation in Blood or Tissue Qualitative by Molecular genetics method'] };
+  const geneObs = (gene, hgnc, full, genotype, phenotype, tested) => add({ resourceType: 'Observation', status: 'final', identifier: [{ system: GX, value: `demo gene ${gene}` }],
     category: [{ coding: [{ system: CAT, code: 'laboratory' }] }, GE], code: { coding: [{ system: LOINC, code: '84413-4', display: 'Genotype display name' }, { system: GX, code: 'gene-result', display: 'Gene result' }], text: gene },
     subject, effectiveDateTime: day(300), issued: `${day(286)}T09:00:00+10:00`, performer: [ref(lab, lab.name)], valueCodeableConcept: { text: genotype },
     method: { text: 'Targeted genotyping panel' }, specimen: { display: 'EDTA blood' },
@@ -183,12 +192,12 @@ export function build(now = Date.now()) {
       { code: { coding: [{ system: LOINC, code: '48018-6', display: 'Gene studied [ID]' }] }, valueCodeableConcept: { coding: [{ system: 'http://www.genenames.org/geneId', code: hgnc, display: gene }], text: `${gene} (${full})` } },
       { code: { coding: [...(PHEN_CODE[gene] ? [{ system: LOINC, code: PHEN_CODE[gene][0], display: PHEN_CODE[gene][1] }] : []), { system: GX, code: 'phenotype' }], text: 'Phenotype' },
         valueCodeableConcept: { coding: [{ system: LOINC, code: PHENOTYPE[phenotype], display: phenotype.charAt(0) + phenotype.slice(1).toLowerCase() }], text: phenotype } },
-      { code: { coding: [{ system: GX, code: 'tested' }], text: 'Alleles or variant tested' }, valueString: '*1, *2, *3, *17 (made-up list)' },
+      { code: { coding: [{ system: GX, code: 'tested' }], text: 'Alleles or variant tested' }, valueString: `${tested} (*1 when none of these is found)` },
     ] });
-  const g19 = geneObs('CYP2C19', 'HGNC:2621', 'cytochrome P450 family 2 subfamily C member 19', '*1/*17', 'Rapid Metabolizer');
-  const g2d6 = geneObs('CYP2D6', 'HGNC:2625', 'cytochrome P450 family 2 subfamily D member 6', '*1/*4', 'Intermediate Metabolizer');
-  const g2c9 = geneObs('CYP2C9', 'HGNC:2623', 'cytochrome P450 family 2 subfamily C member 9', '*1/*1', 'Normal Metabolizer');
-  const gSl = geneObs('SLCO1B1', 'HGNC:10959', 'solute carrier organic anion transporter family member 1B1', '*1/*5', 'Decreased Function');
+  const g19 = geneObs('CYP2C19', 'HGNC:2621', 'cytochrome P450 family 2 subfamily C member 19', '*1/*17', 'Rapid Metabolizer', '*2, *3, *17');
+  const g2d6 = geneObs('CYP2D6', 'HGNC:2625', 'cytochrome P450 family 2 subfamily D member 6', '*1/*4', 'Intermediate Metabolizer', '*3, *4, *5 (gene deletion), *6, *10, *17, *41');
+  const g2c9 = geneObs('CYP2C9', 'HGNC:2623', 'cytochrome P450 family 2 subfamily C member 9', '*1/*1', 'Normal Metabolizer', '*2, *3');
+  const gSl = geneObs('SLCO1B1', 'HGNC:10959', 'solute carrier organic anion transporter family member 1B1', '*1/*5', 'Decreased Function', '*5, *15');
   const guide = (drug, cls, headline, genes, text) => add({ resourceType: 'Observation', status: 'final', identifier: [{ system: GX, value: `demo medicine ${drug}` }], category: [{ coding: [{ system: CAT, code: 'laboratory' }] }, GE],
     code: { coding: [{ system: GX, code: 'medicine-guidance', display: 'Pharmacogenomic prescribing guidance' }], text: `Prescribing guidance: ${drug}` }, subject, effectiveDateTime: day(300), performer: [ref(lab, lab.name)],
     valueString: headline, derivedFrom: genes.map((g) => ref(g, `${g.code.text} ${g.valueCodeableConcept.text}: ${g.component[1].valueCodeableConcept.text}`)),
@@ -197,12 +206,13 @@ export function build(now = Date.now()) {
   const guides = [
     guide('Omeprazole', 'Use with caution', 'Possible Reduced Response to Omeprazole', [g19], 'This genotype is associated with faster clearance of omeprazole, which may reduce its effect at standard doses. If the response is not adequate, the prescriber may consider a higher dose.'),
     guide('Simvastatin', 'Consider alternatives', 'Increased Simvastatin Exposure', [gSl], 'This genotype is associated with higher simvastatin levels and a higher risk of muscle side effects. The prescriber may consider a lower dose or a different statin.'),
+    guide('Atorvastatin', 'Use with caution', 'Increased Atorvastatin Exposure', [gSl], 'This genotype is associated with somewhat higher atorvastatin levels and a small rise in the risk of muscle side effects. The prescriber may keep to a lower dose and review if muscle aches appear.'),
     guide('Codeine', 'Use with caution', 'Possible Reduced Response to Codeine', [g2d6], 'This genotype is associated with reduced conversion of codeine to its active form, so pain relief may be less than expected.'),
   ];
-  const overview = [['Cardiovascular', 'Statins', 'Atorvastatin, Pravastatin, Rosuvastatin', '', 'Simvastatin'], ['Cardiovascular', 'Anticoagulants', 'Warfarin', '', ''], ['Gastrointestinal', 'Proton pump inhibitors', 'Esomeprazole, Rabeprazole', 'Omeprazole', ''], ['Pain', 'Opioids', 'Morphine, Oxycodone', 'Codeine', ''], ['Pain', 'NSAIDs', 'Celecoxib, Ibuprofen', '', '']];
+  const overview = [['Cardiovascular', 'Statins', 'Pravastatin, Rosuvastatin', 'Atorvastatin', 'Simvastatin'], ['Cardiovascular', 'Anticoagulants', 'Warfarin', '', ''], ['Gastrointestinal', 'Proton pump inhibitors', 'Esomeprazole, Rabeprazole', 'Omeprazole', ''], ['Pain', 'Opioids', 'Morphine, Oxycodone', 'Codeine', ''], ['Pain', 'NSAIDs', 'Celecoxib, Ibuprofen', '', '']];
   add({ resourceType: 'DiagnosticReport', status: 'final', identifier: [{ system: GX, value: 'demo report' }], category: [GE], code: { coding: [{ system: LOINC, code: '51969-4', display: 'Genetic analysis report' }], text: 'Pharmacogenomic panel' },
     subject, effectiveDateTime: day(300), issued: `${day(286)}T09:00:00+10:00`, performer: [ref(lab, lab.name)], result: [g19, g2d6, g2c9, gSl, ...guides].map((r) => ref(r)),
-    conclusion: 'Four genes tested. CYP2C19 rapid metaboliser, CYP2D6 intermediate metaboliser, SLCO1B1 decreased function; CYP2C9 normal. Alternatives recommended for simvastatin; caution for omeprazole and codeine.',
+    conclusion: 'Four genes tested. CYP2C19 rapid metaboliser, CYP2D6 intermediate metaboliser, SLCO1B1 decreased function; CYP2C9 normal. Alternatives recommended for simvastatin; caution for atorvastatin, omeprazole and codeine.',
     presentedForm: [{ contentType: 'text/markdown; charset=utf-8', title: 'Pharmacogenomic panel', data: Buffer.from(`# Pharmacogenomic panel\n\n*Made-up report for the Ferguson demo.*\n\n## Guidance overview\n\n| Category | Drug class | Standard precautions | Caution | Alternatives recommended |\n|---|---|---|---|---|\n${overview.map((r) => `| ${r.join(' | ')} |`).join('\n')}\n`).toString('base64') }] });
 
   // ---- wearable and home-device data (tagged so it stays out of pathology results) ----

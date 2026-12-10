@@ -39,7 +39,7 @@
       ]
     },
     {
-      "loinc": ["14635-7", "1989-3", "62292-8"],
+      "loinc": ["14635-7", "1989-3", "62292-8", "68438-1"],
       "name": "Vitamin D",
       "unit": "nmol/L",
       "evidence": "Disputed above 50: RCTs don't support higher targets; Mendelian randomisation shows mortality benefit only up to about 40–50",

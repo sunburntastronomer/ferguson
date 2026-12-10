@@ -21,11 +21,17 @@ const PROFILE = {
   Procedure: `${PS}au-ps-procedure`, Practitioner: `${PS}au-ps-practitioner`, PractitionerRole: `${PS}au-ps-practitionerrole`,
   Organization: `${PS}au-ps-organization`, RelatedPerson: `${PS}au-ps-relatedperson`,
   DiagnosticReport: 'http://hl7.org/fhir/uv/ips/StructureDefinition/DiagnosticReport-uv-ips',
+  DeviceUseStatement: 'http://hl7.org/fhir/uv/ips/StructureDefinition/DeviceUseStatement-uv-ips', Device: 'http://hl7.org/fhir/uv/ips/StructureDefinition/Device-uv-ips',
 };
 const LAB_PROFILE = `${PS}au-ps-diagnosticresult-path`;
 const VITALS_PROFILE = 'http://hl7.org/fhir/StructureDefinition/vitalsigns';
 
 const LOINC = 'http://loinc.org';
+const SCT = 'http://snomed.info/sct';
+// SNOMED CT codes from the Australian extension (namespace 1000036), such as AMT medicines, are only in the AU edition
+const AU_SCT = 'http://snomed.info/sct/32506021000036107';
+const isAuCode = (c) => c.system === SCT && /1000036\d{3}$/.test(String(c.code ?? ''));
+const CPAP = 'urn:x-health-portal:measure|cpap-night';
 const GE = 'http://terminology.hl7.org/CodeSystem/v2-0074|GE';
 const GX = 'urn:x-health-portal:genomics';
 const ORDER_URL = 'urn:x-health-portal:display-order';
@@ -50,6 +56,7 @@ export const SECTIONS = {
   immunizations: ['11369-6', 'History of Immunization note', 'Immunisations'],
   results: ['30954-2', 'Relevant diagnostic tests/laboratory data note', 'Results'],
   procedures: ['47519-4', 'History of Procedures Document', 'Procedures'],
+  devices: ['46264-8', 'History of medical device use', 'Medical devices'],
   vitals: ['8716-3', 'Vital signs note', 'Vital signs'],
   plans: ['18776-5', 'Plan of care note', 'Plan of care'],
   past: ['11348-0', 'History of Past illness note', 'Past problems'],
@@ -139,9 +146,9 @@ const testKey = (o) => o.code?.coding?.find((c) => c.system === LOINC)?.code ?? 
  * @param {{ search: (type: string, params?: Record<string,string>) => Promise<any[]>, read: (type: string, id: string) => Promise<any|null> }} fhir
  * @param {{ now?: number }} [opts]
  */
-export async function gather(fhir, { now = Date.now() } = {}) {
+export async function gather(fhir, { now = Date.now(), cpapDevice } = {}) {
   const resultsFrom = monthsBefore(now, RESULTS_MONTHS), vitalsFrom = monthsBefore(now, VITALS_MONTHS);
-  const [patients, conditions, allergies, statements, immunizations, procedures, plans, labs, genomic, reports, vitals] = await Promise.all([
+  const [patients, conditions, allergies, statements, immunizations, procedures, plans, labs, genomic, reports, vitals, deviceUses, cpapFirst, cpapLast] = await Promise.all([
     fhir.search('Patient', { _count: '1' }),
     fhir.search('Condition'),
     fhir.search('AllergyIntolerance'),
@@ -153,6 +160,9 @@ export async function gather(fhir, { now = Date.now() } = {}) {
     fhir.search('Observation', { category: GE }),
     fhir.search('DiagnosticReport', { date: `ge${resultsFrom}` }),
     fhir.search('Observation', { category: 'vital-signs', date: `ge${vitalsFrom}` }),
+    fhir.search('DeviceUseStatement'),
+    fhir.search('Observation', { code: CPAP, _sort: 'date', _count: '1' }),
+    fhir.search('Observation', { code: CPAP, _sort: '-date', _count: '1' }),
   ]);
   const patient = patients[0];
   if (!patient) throw new Error('There is no patient record yet, so there is nothing to summarise.');
@@ -175,6 +185,7 @@ export async function gather(fhir, { now = Date.now() } = {}) {
     procedures: procedures.filter((p) => !['entered-in-error', 'not-done'].includes(p.status) && keep(p))
       .sort(byDateDesc((p) => p.performedDateTime ?? p.performedPeriod?.start ?? p.performedString ?? '')),
     vitals: [],
+    devices: deviceUses.filter((d) => !['entered-in-error', 'not-done'].includes(d.status) && keep(d)),
     plans: plans.filter((p) => p.status === 'active' && keep(p)),
     past,
   };
@@ -205,9 +216,25 @@ export async function gather(fhir, { now = Date.now() } = {}) {
   }
   sections.vitals = VITALS.map(([, name]) => name).filter((n, i, all) => all.indexOf(n) === i).map((n) => best.get(n)).filter(Boolean);
 
-  // Everything those entries point at that a reader needs: who, where, which medicine
-  const support = new Map();
-  const wanted = new Set(['Practitioner', 'PractitionerRole', 'Organization', 'Medication', 'RelatedPerson']);
+  // CPAP: nightly machine data shows a device in use even when no one has recorded it as such; say so in the Medical devices section
+  const made = [];
+  if (!deviceUses.length && cpapFirst[0] && cpapLast[0]) {
+    const last = cpapLast[0];
+    const name = (cpapDevice && !/^your /i.test(cpapDevice) ? cpapDevice : '') || last.device?.display || 'CPAP machine';
+    const settings = last.component?.find((x) => has(x.code?.coding, 'urn:x-health-portal:measure', 'settings') || x.code?.text === 'Settings')?.valueString;
+    const osa = problems.find((c) => has(c.code?.coding, SCT, '78275009'));
+    const device = { resourceType: 'Device', id: 'ferguson-cpap', status: 'active', deviceName: [{ name, type: 'user-friendly-name' }],
+      type: { coding: [{ system: SCT, code: '702172008', display: 'Home continuous positive airway pressure unit' }], text: 'CPAP machine' }, patient: { reference: `Patient/${patient.id}` } };
+    sections.devices.push({ resourceType: 'DeviceUseStatement', id: 'ferguson-cpap', status: 'active', subject: { reference: `Patient/${patient.id}` },
+      timingPeriod: { start: obsDate(cpapFirst[0]) }, device: { reference: 'Device/ferguson-cpap', display: name },
+      ...(osa ? { reasonReference: [{ reference: `Condition/${osa.id}`, display: textOf(osa.code) }] } : {}),
+      note: [{ text: `Used nightly; the latest night on record is ${fmtDate(obsDate(last))}.${settings ? ` Settings: ${settings}.` : ''}` }] });
+    made.push(device);
+  }
+
+  // Everything those entries point at that a reader needs: who, where, which medicine, which device
+  const support = new Map(made.map((r) => [`${r.resourceType}/${r.id}`, r]));
+  const wanted = new Set(['Practitioner', 'PractitionerRole', 'Organization', 'Medication', 'RelatedPerson', 'Device']);
   const inDoc = new Set([`Patient/${patient.id}`, ...Object.values(sections).flat().map((r) => `${r.resourceType}/${r.id}`)]);
   let queue = [patient, ...Object.values(sections).flat()];
   for (let depth = 0; depth < 3 && queue.length; depth++) {
@@ -243,11 +270,12 @@ export function entryText(r) {
     : ['Patient', 'Practitioner', 'RelatedPerson'].includes(r.resourceType) ? nameOf(r)
     : r.resourceType === 'Organization' ? r.name
     : r.resourceType === 'Device' ? r.deviceName?.[0]?.name
+    : r.resourceType === 'DeviceUseStatement' ? r.device?.display
     : r.resourceType === 'CarePlan' ? (r.title || r.description)
     : textOf(r.code ?? r.vaccineCode);
   const when = r.resourceType === 'Patient' ? (r.birthDate && `born ${fmtDate(r.birthDate)}`)
     : fmtDate(r.onsetDateTime ?? r.onsetPeriod?.start ?? r.occurrenceDateTime ?? r.performedDateTime ?? r.performedPeriod?.start
-      ?? r.effectivePeriod?.start ?? r.effectiveDateTime ?? r.issued ?? r.recordedDate ?? r.period?.start);
+      ?? r.effectivePeriod?.start ?? r.effectiveDateTime ?? r.issued ?? r.recordedDate ?? r.period?.start ?? r.timingPeriod?.start ?? r.timingDateTime);
   const detail = r.resourceType === 'Observation' ? valueOf(r)
     : r.resourceType === 'Condition' ? statusText(r)
     : r.resourceType === 'MedicationStatement' ? r.dosage?.[0]?.text
@@ -279,6 +307,15 @@ const nameOf = (p) => p.name?.[0]?.text ?? [p.name?.[0]?.prefix?.join(' '), p.na
 const SEX = { male: 'Male', female: 'Female', other: 'Other', unknown: 'Not stated' };
 
 /** The rows each section shows, in the narrative and the PDF alike. */
+/** A vital sign's name: the record's own words when they say more than the general name ("Breathing rate during sleep, daily average"). */
+export function vitalName(o) {
+  const general = VITALS.find(([code]) => has(o.code?.coding, LOINC, code))?.[1];
+  const own = o.code?.text?.trim();
+  if (!general) return textOf(o.code);
+  if (!own || own.toLowerCase() === general.toLowerCase()) return general;
+  return own.toLowerCase().includes(general.toLowerCase()) ? own : `${own} (${general.toLowerCase()})`;
+}
+
 function sectionBlocks(key, list, g) {
   switch (key) {
     case 'problems': return [block('', ['Problem', 'Since', 'Status', 'Diagnosed by'], list.map((c) => [
@@ -296,7 +333,9 @@ function sectionBlocks(key, list, g) {
       p.title || p.description || (p.category ?? []).map(textOf).join(', ') || 'Care plan', refText(p.addresses),
       [fmtDate(p.period?.start), fmtDate(p.period?.end)].filter(Boolean).join(' to ')]))];
     case 'vitals': return [block('', ['Measurement', 'Value', 'Date', 'Measured by'], list.map((o) => [
-      VITALS.find(([code]) => has(o.code?.coding, LOINC, code))?.[1] ?? textOf(o.code), valueOf(o), fmtDate(obsDate(o)), o.device?.display ?? refText(o.performer)]))];
+      vitalName(o), valueOf(o), fmtDate(obsDate(o)), o.device?.display ?? refText(o.performer)]))];
+    case 'devices': return [block('', ['Device', 'Since', 'Settings and notes', 'For'], list.map((d) => [
+      d.device?.display ?? '', fmtDate(d.timingPeriod?.start ?? d.timingDateTime ?? d.recordedOn), notes(d), refText(d.reasonReference)]))];
     case 'results': {
       const out = [];
       if (g.labLatest.length) out.push(block(`Latest result of each test since ${fmtDate(g.resultsFrom)}`, ['Test', 'Result', 'Range', 'Flag', 'Date'],
@@ -338,7 +377,7 @@ function clean(r, profile) {
       }
       if (k === 'coding' && Array.isArray(v)) {
         // Ferguson's own codes mean nothing elsewhere; keep the words if they were the only thing saying what it is
-        const kept = v.filter((c) => !String(c.system ?? '').startsWith('urn:x-')).map(walk);
+        const kept = v.filter((c) => !String(c.system ?? '').startsWith('urn:x-')).map(walk).map((c) => (isAuCode(c) && !c.version ? { ...c, version: AU_SCT } : c));
         if (kept.length) out[k] = kept;
         else if (!x.text) out.text = v.find((c) => c.display)?.display ?? v[0]?.code;
         continue;
@@ -444,7 +483,7 @@ export function assemble(g, { now = Date.now(), uuid, software = 'Ferguson', tim
 
   // Sections, in the order the AU PS lists them
   const view = {
-    title: 'Australian Patient Summary',
+    title: '',
     generated: when,
     day,
     patient: {
@@ -455,6 +494,8 @@ export function assemble(g, { now = Date.now(), uuid, software = 'Ferguson', tim
     about: `Produced on ${fmtDate(day)} by ${nameOf(p) || 'the patient'} from their own health record, kept in ${software}. It has not been reviewed by a clinician.`,
     sections: [],
   };
+  // David's wording: "Patient Summary for [patient name] as of [date generated]"
+  view.title = `Patient Summary for ${view.patient.name || 'the patient'} as of ${fmtDate(day)}`;
   const sections = [];
   for (const [key, [code, display, title]] of Object.entries(SECTIONS)) {
     const list = g.sections[key];
@@ -466,7 +507,7 @@ export function assemble(g, { now = Date.now(), uuid, software = 'Ferguson', tim
       title, code: { coding: [{ system: LOINC, code, display }] },
       text: { status: 'generated', div: xhtml(blocks, empty) },
       ...(list.length
-        ? { entry: list.map((r) => ({ reference: fullUrlOf.get(`${r.resourceType}/${r.id}`), display: textOf(r.code ?? r.vaccineCode) || undefined })) }
+        ? { entry: list.map((r) => ({ reference: fullUrlOf.get(`${r.resourceType}/${r.id}`), display: textOf(r.code ?? r.vaccineCode) || r.device?.display || undefined })) }
         : { emptyReason: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/list-empty-reason', code: 'unavailable', display: 'Unavailable' }] } }),
     });
   }
