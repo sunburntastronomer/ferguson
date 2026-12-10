@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { cached, clearCache, history, read, reportQuality, save, searchAll, validate, type Issue } from '../fhir';
-import { fmtDate, testKeyOf } from '../data';
+import { fmtDate, isDraft, NEEDS_REVIEW, testKeyOf } from '../data';
 import { useLoad } from '../useLoad';
 import { href } from '../router';
 import { Files } from '../Files';
+import { AI_CLINICAL, AI_VERIFICATION, CATEGORIES, CLINICAL as AI_STATUS, CRITICALITY, SCT, SEVERITY, TYPES as AI_TYPES, VERIFICATION as AI_VER } from '../allergy';
 
 // Records are edited as plain JSON; the server's validator is the judge of what is allowed.
 type R = any;
@@ -23,13 +24,15 @@ interface Field {
 
 const DATE_RE = /^\d{4}(-\d{2}(-\d{2}(T.+)?)?)?$/;
 const LOINC = 'http://loinc.org';
-const LOINC_RE = /^d{1,7}-d$/;
+const LOINC_RE = /^\d{1,7}-\d$/;
+const SCTID_RE = /^\d{6,18}$/;
 const CLINICAL = 'http://terminology.hl7.org/CodeSystem/condition-clinical';
 const VERIFICATION = 'http://terminology.hl7.org/CodeSystem/condition-ver-status';
 const AU = 'http://hl7.org.au/fhir/core/StructureDefinition/';
 
 const TYPE_LABEL: Record<string, string> = {
   Observation: 'result', MedicationStatement: 'medicine', Condition: 'condition', Immunization: 'immunisation', Encounter: 'visit', DiagnosticReport: 'report',
+  AllergyIntolerance: 'allergy or intolerance',
 };
 
 function setOrDelete(obj: R, key: string, v: unknown) {
@@ -213,6 +216,67 @@ export function fieldsFor(r: R): Field[] {
     return [...fs, note, notes];
   }
 
+  if (T === 'AllergyIntolerance') {
+    const sc = r.code?.coding?.find((c: R) => c.system === SCT);
+    // The first reaction is edited here; any others are kept as they are
+    const rx = (x: R) => ((x.reaction ??= [{}])[0]);
+    const fs: Field[] = [
+      { key: 'name', label: 'Substance or cause', kind: 'text', path: 'AllergyIntolerance.code', wide: true,
+        help: 'What it is to, such as Penicillin, Peanuts, Lactose or Cat dander',
+        get: (x) => x.code?.text ?? x.code?.coding?.[0]?.display ?? '', set: (x, v) => { (x.code ??= {}).text = v.trim(); } },
+      { key: 'snomed', label: 'SNOMED CT code', kind: 'text', path: 'AllergyIntolerance.code.coding',
+        help: `${sc?.display ? `${sc.display}. ` : ''}Optional: the substance's code, such as 764146007 for penicillin. Leave empty for none.`,
+        get: (x) => x.code?.coding?.find((c: R) => c.system === SCT)?.code ?? '',
+        set: (x, v) => {
+          const rest = (x.code?.coding ?? []).filter((c: R) => c.system !== SCT);
+          (x.code ??= {}).coding = v.trim() ? [{ system: SCT, code: v.trim() }, ...rest] : rest;
+        } },
+      { key: 'type', label: 'Kind', kind: 'select', path: 'AllergyIntolerance.type', options: withCurrent(AI_TYPES, r.type ?? ''),
+        help: 'An allergy involves the immune system; an intolerance does not (such as lactose intolerance or a side effect)',
+        get: (x) => x.type ?? '', set: (x, v) => setOrDelete(x, 'type', v) },
+      { key: 'category', label: 'Group', kind: 'select', path: 'AllergyIntolerance.category', options: withCurrent(CATEGORIES, r.category?.[0] ?? ''),
+        get: (x) => x.category?.[0] ?? '', set: (x, v) => { if (v) x.category = [v]; else delete x.category; } },
+      { key: 'criticality', label: 'Risk of a serious reaction', kind: 'select', path: 'AllergyIntolerance.criticality', options: withCurrent(CRITICALITY, r.criticality ?? ''),
+        help: 'High risk means a future reaction could be life-threatening, such as anaphylaxis',
+        get: (x) => x.criticality ?? '', set: (x, v) => setOrDelete(x, 'criticality', v) },
+      { key: 'clinical', label: 'Status', kind: 'select', path: 'AllergyIntolerance.clinicalStatus', options: withCurrent(AI_STATUS, r.clinicalStatus?.coding?.[0]?.code ?? 'active'),
+        get: (x) => x.clinicalStatus?.coding?.[0]?.code ?? '', set: (x, v) => { x.clinicalStatus = { coding: [{ system: AI_CLINICAL, code: v }] }; } },
+      { key: 'verification', label: 'How sure', kind: 'select', path: 'AllergyIntolerance.verificationStatus', options: withCurrent(AI_VER, r.verificationStatus?.coding?.[0]?.code ?? ''),
+        help: 'Ruled out keeps it on record as not an allergy, so it is not recorded again',
+        get: (x) => x.verificationStatus?.coding?.[0]?.code ?? '',
+        set: (x, v) => { if (v) x.verificationStatus = { coding: [{ system: AI_VERIFICATION, code: v }] }; else delete x.verificationStatus; } },
+    ];
+    if (r.onsetString || r.onsetAge || r.onsetPeriod || r.onsetRange) {
+      fs.push({ key: 'onset', label: 'First happened', kind: 'text', path: 'AllergyIntolerance.onset', help: 'Recorded in words or as an age; not editable here yet',
+        get: (x) => x.onsetString ?? (x.onsetAge ? `age ${x.onsetAge.value}` : x.onsetPeriod?.start ?? '') });
+    } else {
+      fs.push({ key: 'onset', label: 'First happened', kind: 'date', path: 'AllergyIntolerance.onset',
+        get: (x) => x.onsetDateTime ?? '', set: (x, v) => setOrDelete(x, 'onsetDateTime', v.trim()) });
+    }
+    fs.push(
+      { key: 'last', label: 'Last happened', kind: 'date', path: 'AllergyIntolerance.lastOccurrence',
+        get: (x) => x.lastOccurrence ?? '', set: (x, v) => setOrDelete(x, 'lastOccurrence', v.trim()) },
+      { key: 'reaction', label: 'Reaction', kind: 'text', path: 'AllergyIntolerance.reaction', wide: true,
+        help: `What happened, such as Rash, Hives or Swelling of the lips. Separate several with commas.${(r.reaction?.length ?? 0) > 1 ? ` This record has ${r.reaction.length} reactions; only the first is changed here.` : ''}`,
+        get: (x) => (x.reaction?.[0]?.manifestation ?? []).map((m: R) => m.text ?? m.coding?.[0]?.display ?? '').join(', '),
+        set: (x, v) => {
+          const old: R[] = x.reaction?.[0]?.manifestation ?? [];
+          const names = v.split(',').map((t) => t.trim()).filter(Boolean);
+          // A name already there keeps its code
+          const list = names.map((n) => old.find((m: R) => (m.text ?? m.coding?.[0]?.display ?? '').toLowerCase() === n.toLowerCase()) ?? { text: n });
+          if (list.length) rx(x).manifestation = list; else if (x.reaction?.[0]) delete x.reaction[0].manifestation;
+        } },
+      { key: 'severity', label: 'How bad the reaction was', kind: 'select', path: 'AllergyIntolerance.reaction', options: withCurrent(SEVERITY, r.reaction?.[0]?.severity ?? ''),
+        get: (x) => x.reaction?.[0]?.severity ?? '', set: (x, v) => { if (v) rx(x).severity = v; else if (x.reaction?.[0]) delete x.reaction[0].severity; } },
+      { key: 'reaction-when', label: 'Date of the reaction', kind: 'date', path: 'AllergyIntolerance.reaction',
+        get: (x) => x.reaction?.[0]?.onset ?? '', set: (x, v) => { if (v.trim()) rx(x).onset = v.trim(); else if (x.reaction?.[0]) delete x.reaction[0].onset; } },
+      { key: 'reaction-text', label: 'About the reaction', kind: 'area', path: 'AllergyIntolerance.reaction', wide: true,
+        help: 'Optional: what was taken, how soon it started, what treated it',
+        get: (x) => x.reaction?.[0]?.description ?? '', set: (x, v) => { if (v.trim()) rx(x).description = v.trim(); else if (x.reaction?.[0]) delete x.reaction[0].description; } },
+    );
+    return [...fs, note, notes];
+  }
+
   if (T === 'Immunization') {
     return [
       { key: 'name', label: 'Vaccine', kind: 'text', path: 'Immunization.vaccineCode', wide: true,
@@ -249,8 +313,8 @@ function isError(r: R): boolean {
   return r.status === 'entered-in-error' || !!r.verificationStatus?.coding?.some((c: R) => c.code === 'entered-in-error');
 }
 function markError(r: R) {
-  if (r.resourceType === 'Condition') {
-    r.verificationStatus = { coding: [{ system: VERIFICATION, code: 'entered-in-error' }] };
+  if (r.resourceType === 'Condition' || r.resourceType === 'AllergyIntolerance') {
+    r.verificationStatus = { coding: [{ system: r.resourceType === 'Condition' ? VERIFICATION : AI_VERIFICATION, code: 'entered-in-error' }] };
     delete r.clinicalStatus;
   } else r.status = 'entered-in-error';
 }
@@ -261,6 +325,7 @@ function title(r: R): string {
     case 'MedicationStatement': return r.medicationCodeableConcept?.text ?? r.medicationReference?.display ?? 'Medicine';
     case 'DiagnosticReport': return r.code?.text ?? 'Report';
     case 'Condition': return r.code?.text ?? 'Condition';
+    case 'AllergyIntolerance': return r.code?.text ?? r.code?.coding?.[0]?.display ?? 'Allergy or intolerance';
     case 'Immunization': return `${r.vaccineCode?.text ?? 'Immunisation'}${r.occurrenceDateTime ? `, ${fmtDate(r.occurrenceDateTime)}` : ''}`;
     case 'Encounter': return `Visit${r.period?.start ? ` on ${fmtDate(r.period.start)}` : ''}${r.participant?.[0]?.individual?.display ? ` with ${r.participant[0].individual.display}` : ''}`;
     default: return r.resourceType;
@@ -272,6 +337,7 @@ function backLink(r: R): { to: string; label: string } {
     case 'MedicationStatement': return { to: '#/medications', label: 'Back to Medications' };
     case 'DiagnosticReport': return { to: href('/doc', { t: 'DiagnosticReport', id: r.id }), label: 'Back to the report' };
     case 'Encounter': return { to: '#/timeline', label: 'Back to Timeline' };
+    case 'AllergyIntolerance': return { to: '#/allergies', label: 'Back to Allergies' };
     default: return { to: '#/conditions', label: 'Back to Conditions' };
   }
 }
@@ -288,6 +354,10 @@ function narrative(r: R): string | undefined {
       return `${r.code?.text ?? ''}: ${v}${ref ? ` (ref ${ref})` : ''}`;
     }
     case 'Condition': return r.code?.text;
+    case 'AllergyIntolerance': {
+      const what = (r.reaction?.[0]?.manifestation ?? []).map((m: R) => m.text ?? m.coding?.[0]?.display).filter(Boolean).join(', ');
+      return `${r.code?.text ?? r.code?.coding?.[0]?.display ?? ''}${r.type === 'intolerance' ? ' (intolerance)' : ''}${what ? `: ${what}` : ''}`;
+    }
     case 'Immunization': return `${r.vaccineCode?.text ?? ''} given ${r.occurrenceDateTime ?? ''}`.trim();
     case 'MedicationStatement': return `${r.medicationCodeableConcept?.text ?? ''} ${r.dosage?.[0]?.text ?? ''}`.trim();
     default: return undefined;
@@ -334,6 +404,14 @@ async function template(type: string, like?: string): Promise<R> {
       resourceType: type, meta: { profile: [`${AU}au-core-condition`] }, clinicalStatus: { coding: [{ system: CLINICAL, code: 'active' }] },
       category: [{ coding: [{ system: 'http://terminology.hl7.org/CodeSystem/condition-category', code: 'problem-list-item', display: 'Problem List Item' }] }],
       subject, recordedDate: today, asserter: subject,
+    };
+  }
+  if (type === 'AllergyIntolerance') {
+    return {
+      resourceType: type, meta: { profile: [`${AU}au-core-allergyintolerance`] },
+      clinicalStatus: { coding: [{ system: AI_CLINICAL, code: 'active' }] },
+      verificationStatus: { coding: [{ system: AI_VERIFICATION, code: 'confirmed' }] },
+      patient: subject, recordedDate: today, recorder: subject, asserter: subject,
     };
   }
   throw new Error(`Adding a ${TYPE_LABEL[type] ?? type} isn't supported yet`);
@@ -394,6 +472,7 @@ export function Edit({ type, id, like }: { type: string; id?: string; like?: str
   async function check(next: R): Promise<boolean> {
     const local: Issue[] = shown.filter((f) => f.kind === 'date' && values[f.key] && !DATE_RE.test(values[f.key].trim()))
       .map((f) => ({ severity: 'error' as const, where: f.path, text: `${f.label}: write the date as 2024, 2024-03 or 2024-03-15` }));
+    if (values.snomed?.trim() && !SCTID_RE.test(values.snomed.trim())) local.push({ severity: 'error', where: 'AllergyIntolerance.code.coding', text: 'SNOMED CT code: write it as 6 to 18 digits, such as 764146007' });
     if (values.loinc?.trim() && !LOINC_RE.test(values.loinc.trim())) local.push({ severity: 'error', where: 'Observation.code.coding', text: 'LOINC code: write it as numbers, a hyphen and a check digit, such as 2276-4' });
     if (local.length) { setIssues(local); return false; }
     setBusy('Checking against the AU Core profile…');
@@ -418,6 +497,12 @@ export function Edit({ type, id, like }: { type: string; id?: string; like?: str
   }
 
   const onSave = () => run(build(), reason);
+  const draft = !!id && isDraft(original);
+  const onChecked = () => {
+    const next = structuredClone(original);
+    next.meta.tag = (next.meta.tag ?? []).filter((t: R) => t.code !== NEEDS_REVIEW);
+    return run(finish(next), reason || 'Checked against the document it was read from');
+  };
   const onMarkError = () => { const next = structuredClone(original); markError(next); return run(finish(next), reason || 'Marked as entered in error'); };
   const onRestore = (old: R, n: string) => {
     const next = structuredClone(old);
@@ -431,10 +516,17 @@ export function Edit({ type, id, like }: { type: string; id?: string; like?: str
   return (
     <>
       <div className="toolbar">
-        <h1>{id ? title(original) : `Add a ${TYPE_LABEL[type] ?? type}`}{wrong && <span className="tag">entered in error</span>}</h1>
+        <h1>{id ? title(original) : `Add ${/^[aeiou]/.test(TYPE_LABEL[type] ?? type) ? 'an' : 'a'} ${TYPE_LABEL[type] ?? type}`}{wrong && <span className="tag">entered in error</span>}{draft && !wrong && <span className="tag">to check</span>}</h1>
         <a className="btn ghost" href={back.to}>{back.label}</a>
       </div>
       {message && <div className={message.kind === 'ok' ? 'notice ok' : 'notice bad'}>{message.text}</div>}
+      {draft && !wrong && (
+        <div className="notice warn">
+          This was read from a document and is still marked "to check". Compare it with the document, correct anything below, then{' '}
+          <button className="btn small" type="button" disabled={!!busy || dirty} onClick={() => void onChecked()}>clear the "to check" mark</button>
+          {dirty && <span className="small muted"> (save your changes first)</span>}
+        </div>
+      )}
 
       <div className="edit-grid">
         <section className="card">

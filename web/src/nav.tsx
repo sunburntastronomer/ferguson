@@ -4,7 +4,7 @@ import { useEffect, useState } from 'react';
 // and the list you opened a detail page from is kept so Back, Previous and Next can work from it.
 const DETAIL = ['/trend', '/doc', '/edit', '/file', '/gene'];
 const LABEL: Record<string, string> = {
-  '/': 'Home', '/summary': 'Patient summary', '/results': 'Pathology results', '/reports': 'Diagnostic imaging', '/observations': 'Observations', '/labreports': 'Written pathology reports', '/activity': 'Activity, sleep and vitals', '/care': 'Care plan', '/medications': 'Medications',
+  '/': 'Home', '/summary': 'Patient summary', '/results': 'Pathology results', '/reports': 'Diagnostic imaging', '/observations': 'Observations', '/labreports': 'Written pathology reports', '/activity': 'Activity, sleep and vitals', '/care': 'Care plan', '/medications': 'Medications', '/allergies': 'Allergies and intolerances',
   '/timeline': 'Timeline of visits', '/heatmap': 'Illness heatmap', '/conditions': 'Conditions and history', '/people': 'Doctors and clinics',
   '/import': 'Documents to file', '/quality': 'Data to check', '/search': 'Search', '/settings': 'Settings', '/about': 'About Ferguson', '/trend': 'the chart',
 };

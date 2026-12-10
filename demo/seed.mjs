@@ -258,5 +258,16 @@ export function build(now = Date.now()) {
       part('spo2-lowest', 'Lowest SpO2', q(Math.round(jitter(88, 0.03)), '%')), part('minutes-below-90', 'Time below 90%', q(round(Math.max(0, jitter(1.5, 1)), 1), 'min')),
       part('odi-3', 'ODI 3%', ev(jitter(4.5, 0.4))), part('odi-4', 'ODI 4%', ev(jitter(2.2, 0.4))), part('pulse-average', 'Average pulse', q(Math.round(jitter(57, 0.06)), 'beats/min', '/min')), part('hours-worn', 'Time worn', q(round(jitter(6.8, 0.1), 2), 'h'))] });
   }
+  // ---- more allergies, for the Allergies and intolerances page: none of these goes in the Patient summary ----
+  // (one outgrown, one ruled out by testing, one read from a letter and still to check). Added last so nothing above changes.
+  const AIC = 'http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical', AIV = 'http://terminology.hl7.org/CodeSystem/allergyintolerance-verification';
+  const allergy = (clin, ver, rest) => add({ resourceType: 'AllergyIntolerance', clinicalStatus: { coding: [{ system: AIC, code: clin }] }, verificationStatus: { coding: [{ system: AIV, code: ver }] }, patient: subject, ...rest });
+  allergy('resolved', 'confirmed', { type: 'allergy', category: ['food'], criticality: 'low', code: { coding: [{ system: SCT, code: '102263004', display: 'Eggs (edible)' }], text: 'Egg' },
+    onsetAge: { value: 2, unit: 'years', system: 'http://unitsofmeasure.org', code: 'a' }, recordedDate: '1998-03-02', reaction: [{ manifestation: [{ coding: [{ system: SCT, code: '126485001', display: 'Urticaria' }], text: 'Hives' }], severity: 'mild' }],
+    note: [{ text: 'Outgrown by school age; eats egg without trouble.' }] });
+  allergy('inactive', 'refuted', { type: 'allergy', category: ['medication'], code: { coding: [{ system: SCT, code: '764146007', display: 'Penicillin' }], text: 'Penicillin' }, recordedDate: '2015-08-20',
+    note: [{ text: 'Childhood rash on amoxicillin. Skin testing and an oral challenge in 2015 were negative: not allergic.' }] });
+  allergy('active', 'unconfirmed', { meta: { tag: [REVIEW] }, type: 'intolerance', category: ['food'], code: { text: 'Lactose' }, recordedDate: day(120),
+    asserter: { display: 'Dr Sam Example' }, reaction: [{ manifestation: [{ text: 'Bloating' }] }], note: [{ text: 'Read by Claude from "Letter from the gastroenterologist".' }] });
   return out;
 }

@@ -69,6 +69,13 @@ What you take now, in the order you choose; planned and stopped medicines; a cha
 
 ![Medications](screens/medications.png)
 
+## Allergies and intolerances
+Allergies, adverse reactions and intolerances, grouped as current, no longer, and ruled out. Each shows whether it is an allergy or an intolerance, what it is to (a medicine, a food, something in the environment), the risk of a serious reaction, what happened and how bad it was, when it first and last happened, how sure it is and who recorded it. High-risk ones are marked and listed first.
+
+Add one with **Add an allergy or intolerance**, or open any to change it; every change is checked against the AU Core profile and kept in the history. To bring them in from a health summary, discharge summary or letter, add the document on Documents to file: Claude reads any allergies listed there, shows which are already in your record, and adds only the ones you tick, as unconfirmed and marked "to check". The document is attached to each. A document that says "no known allergies" adds nothing; only you can record that. Current allergies go into the Patient summary; ruled-out, resolved and "to check" ones do not.
+
+![Allergies and intolerances](screens/allergies.png)
+
 ## Timeline of visits
 Consultations, letters and procedures in date order, searchable.
 
@@ -80,7 +87,7 @@ A calendar of weeks in which you were prescribed, for example, antibiotics or or
 ![Illness heatmap](screens/illness-heatmap.png)
 
 ## Conditions and history
-Conditions with their status and who diagnosed them, immunisations, allergies, procedures and family history.
+Conditions with their status and who diagnosed them, immunisations, current allergies (with a link to the full Allergies and intolerances page), procedures and family history.
 
 ![Conditions and history](screens/conditions.png)
 

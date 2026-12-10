@@ -3,7 +3,7 @@ import { cached, clearCache, save, searchAll } from '../fhir';
 import { fileRecord, patientRef, storedName, toBase64 } from '../Files';
 import { isEnteredInError, loadTests } from '../data';
 import { fmtDate } from '../data';
-import { fileReport, fileResult, fillReport, type DocRead } from '../reading';
+import { fileAllergy, fileReport, fileResult, fillReport, findAllergy, type DocRead } from '../reading';
 
 interface Links { reports: { ref: string; date: string; title: string }[]; results: Map<string, string[]> }
 /** What a document can be attached to: each scan or report, and the pathology results collected on each day. */
@@ -104,6 +104,15 @@ function Waiting({ item, links, onDone, canRead, reading }: { item: Item; links?
   const sg = rd ? { readable: true, title: rd.title, date: rd.date, kind: rd.kind, from: rd.provider } : item.suggest?.readable ? item.suggest : undefined;
   const [skip, setSkip] = useState<Set<number>>(new Set());
   const [makeReport, setMakeReport] = useState(true);
+  const [skipAllergy, setSkipAllergy] = useState<Set<number>>(new Set());
+  const allergies = rd?.allergies ?? [];
+  // Which of the allergies read are already in the record, so you can see nothing is added twice
+  const [already, setAlready] = useState<(string | null)[]>([]);
+  useEffect(() => {
+    let live = true;
+    Promise.all(allergies.map((a) => findAllergy(a.substance).then((x) => (x ? x.id! : null)))).then((v) => live && setAlready(v)).catch(() => undefined);
+    return () => { live = false; };
+  }, [item.id, allergies.length]);
   const [asking, setAsking] = useState(false);
   const [progress, setProgress] = useState('');
   async function readNow() {
@@ -145,6 +154,12 @@ function Waiting({ item, links, onDone, canRead, reading }: { item: Item; links?
           setProgress(`Adding result ${n + 1} of ${wanted.length}…`);
           const out = await fileResult(r, rd, { subject, date, source: title.trim(), inboxId: item.id });
           if (out.added) added++;
+          if (!targets.includes(out.ref)) targets.push(out.ref);
+        }
+        const wantedAllergies = allergies.filter((_, i) => !skipAllergy.has(i));
+        for (const [n, a] of wantedAllergies.entries()) {
+          setProgress(`Adding allergy ${n + 1} of ${wantedAllergies.length}…`);
+          const out = await fileAllergy(a, rd, { subject, source: title.trim(), inboxId: item.id });
           if (!targets.includes(out.ref)) targets.push(out.ref);
         }
         if (rd.report?.text) {
@@ -216,6 +231,28 @@ function Waiting({ item, links, onDone, canRead, reading }: { item: Item; links?
           <p className="small muted">A result you already have for the same test on the same day is not added twice: the file is attached to it. New ones are marked "to check".{rd.earlier && ' Earlier results printed alongside for comparison were left out.'}</p>
         </details>
       )}
+      {allergies.length > 0 && (
+        <details open>
+          <summary>{allergies.length - skipAllergy.size} of {allergies.length} allergies and intolerances to add. Untick any that are wrong.</summary>
+          <table className="list read-results">
+            <thead><tr><th></th><th>Allergy or intolerance</th><th>Reaction</th><th>First</th></tr></thead>
+            <tbody>
+              {allergies.map((a, i) => (
+                <tr key={i}>
+                  <td><input type="checkbox" aria-label={`Add ${a.substance}`} checked={!skipAllergy.has(i)} disabled={busy} onChange={() => setSkipAllergy((s) => { const n = new Set(s); if (n.has(i)) n.delete(i); else n.add(i); return n; })} /></td>
+                  <td>{a.substance}{a.type && <span className="muted small"> · {a.type}</span>}{a.criticality === 'high' && <span className="tag bad-tag">high risk</span>}{a.status !== 'active' && <span className="tag">{a.status}</span>}
+                    {already[i] ? <div className="small muted">Already in your record: the file is attached to it and nothing is added</div> : <span className="tag">new</span>}
+                    {a.comment && <div className="small muted">{a.comment}</div>}</td>
+                  <td className="small">{a.reaction}{a.severity && <span className="muted"> · {a.severity}</span>}</td>
+                  <td className="small nowrap">{a.date}</td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="small muted">New ones are added as unconfirmed and marked "to check". Check them on Allergies and intolerances.</p>
+        </details>
+      )}
+      {rd?.noneKnown && allergies.length === 0 && <p className="small muted">The document says there are no known allergies. Nothing is added for that: record it yourself if it is right.</p>}
       {rd?.report?.text && (
         <details>
           <summary>The report's wording as Claude read it</summary>

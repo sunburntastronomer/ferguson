@@ -22,6 +22,7 @@ import { Reports } from './pages/Reports';
 import { Gene, Genomics } from './pages/Genomics';
 import { FileView } from './pages/FileView';
 import { Summary } from './pages/Summary';
+import { Allergies } from './pages/Allergies';
 
 const NAV: { path: string; label: string; ready: boolean }[] = [
   { path: '/', label: 'Home', ready: true },
@@ -33,6 +34,7 @@ const NAV: { path: string; label: string; ready: boolean }[] = [
   { path: '/activity', label: 'Activity, sleep and vitals', ready: true },
   { path: '/care', label: 'Care plan', ready: true },
   { path: '/medications', label: 'Medications', ready: true },
+  { path: '/allergies', label: 'Allergies and intolerances', ready: true },
   { path: '/timeline', label: 'Timeline of visits', ready: true },
   { path: '/heatmap', label: 'Illness heatmap', ready: true },
   { path: '/conditions', label: 'Conditions and history', ready: true },
@@ -72,6 +74,7 @@ export function App() {
   else if (path === '/trend') page = <Trend keys={params.getAll('k')} />;
   else if (path === '/activity') page = <Activity at={params.get('at') ?? undefined} />;
   else if (path === '/medications') page = <Medications />;
+  else if (path === '/allergies') page = <Allergies />;
   else if (path === '/care') page = <CarePlan />;
   else if (path === '/summary') page = <Summary />;
   else if (path === '/import') page = <ImportReview />;
