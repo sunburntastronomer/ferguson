@@ -6,7 +6,7 @@ const DETAIL = ['/trend', '/doc', '/edit', '/file', '/gene'];
 const LABEL: Record<string, string> = {
   '/': 'Home', '/summary': 'Patient summary', '/results': 'Pathology results', '/reports': 'Diagnostic imaging', '/observations': 'Observations', '/labreports': 'Written pathology reports', '/activity': 'Activity, sleep and vitals', '/care': 'Care plan', '/medications': 'Medications',
   '/timeline': 'Timeline of visits', '/heatmap': 'Illness heatmap', '/conditions': 'Conditions and history', '/people': 'Doctors and clinics',
-  '/import': 'Documents to file', '/quality': 'Data to check', '/search': 'Search', '/settings': 'Settings', '/about': 'About Ferguson', '/trend': 'the chart',
+  '/devices': 'Medical devices', '/import': 'Documents to file', '/quality': 'Data to check', '/search': 'Search', '/settings': 'Settings', '/about': 'About Ferguson', '/trend': 'the chart',
 };
 const pathOf = (hash: string) => (hash.replace(/^#/, '') || '/').split('?')[0];
 const norm = (hash: string) => { try { return decodeURIComponent(hash.replace(/^#/, '') || '/').replace(/\+/g, ' '); } catch { return hash; } };

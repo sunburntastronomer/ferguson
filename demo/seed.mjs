@@ -215,6 +215,12 @@ export function build(now = Date.now()) {
     conclusion: 'Four genes tested. CYP2C19 rapid metaboliser, CYP2D6 intermediate metaboliser, SLCO1B1 decreased function; CYP2C9 normal. Alternatives recommended for simvastatin; caution for atorvastatin, omeprazole and codeine.',
     presentedForm: [{ contentType: 'text/markdown; charset=utf-8', title: 'Pharmacogenomic panel', data: Buffer.from(`# Pharmacogenomic panel\n\n*Made-up report for the Ferguson demo.*\n\n## Guidance overview\n\n| Category | Drug class | Standard precautions | Caution | Alternatives recommended |\n|---|---|---|---|---|\n${overview.map((r) => `| ${r.join(' | ')} |`).join('\n')}\n`).toString('base64') }] });
 
+  // ---- a recorded device, for the Medical devices page. Its readings carry the name "CPAP machine". A Device on its own does not go in
+  // the Patient summary.
+  add({ resourceType: 'Device', status: 'active', patient: subject, deviceName: [{ name: 'Breeze 2 CPAP', type: 'user-friendly-name' }, { name: 'CPAP machine', type: 'other' }],
+    type: { coding: [{ system: SCT, code: '702172008', display: 'Continuous positive airway pressure unit' }], text: 'CPAP machine' }, manufacturer: 'Example Medical', modelNumber: 'Breeze 2', serialNumber: 'DEMO-000123',
+    note: [{ text: 'Made-up device for the demo. Nasal mask.' }] });
+
   // ---- wearable and home-device data (tagged so it stays out of pathology results) ----
   const APPLE = { system: 'urn:x-health-portal:source', code: 'apple-health', display: 'Apple Health export' }, SHQ = { system: 'urn:x-health-portal:source', code: 'sleephq', display: 'SleepHQ' };
   const dev = (tag, cat, coding, text, when, value, device, extra = {}) => add({ resourceType: 'Observation', meta: { tag: [tag] }, status: 'final', category: [{ coding: [{ system: CAT, code: cat }] }],

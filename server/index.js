@@ -503,6 +503,36 @@ app.post('/api/summary/check', async (req, reply) => {
   return { profilesInstalled: !unknownProfile, issues };
 });
 
+// Medical devices: which devices the loaded readings came from, how many, which measures and over what dates.
+// Worked out here on the host because there are tens of thousands of readings; kept for ten minutes.
+const SOURCE_NAMES = { 'apple-health': 'Apple Health', sleephq: 'SleepHQ' };
+let seenDevices = { at: 0, list: null };
+app.get('/api/devices/seen', async (req, reply) => {
+  if (seenDevices.list && Date.now() - seenDevices.at < 10 * 60 * 1000 && req.query.fresh !== '1') return seenDevices.list;
+  let obs;
+  try {
+    obs = await summaryReader.search('Observation', { _tag: 'urn:x-health-portal:source|apple-health,urn:x-health-portal:source|sleephq', _elements: 'meta,code,device,effectiveDateTime,effectivePeriod,status' });
+  } catch (e) { return reply.code(502).send({ error: e.message }); }
+  const by = new Map();
+  for (const o of obs) {
+    if (o.status === 'entered-in-error') continue;
+    const src = o.meta?.tag?.find((t) => t.system === 'urn:x-health-portal:source')?.code ?? '';
+    const name = o.device?.display?.trim() || `${SOURCE_NAMES[src] ?? 'Unnamed'} (no device named)`;
+    const when = (o.effectiveDateTime ?? o.effectivePeriod?.start ?? '').slice(0, 10);
+    const g = by.get(name) ?? { name, source: SOURCE_NAMES[src] ?? src, count: 0, first: '', last: '', measures: {} };
+    g.count++;
+    if (when && (!g.first || when < g.first)) g.first = when;
+    if (when > g.last) g.last = when;
+    const m = o.code?.text ?? o.code?.coding?.[0]?.display ?? 'Other';
+    g.measures[m] = (g.measures[m] ?? 0) + 1;
+    by.set(name, g);
+  }
+  const list = [...by.values()].map((g) => ({ ...g, measures: Object.entries(g.measures).sort((a, b) => b[1] - a[1]).map(([name, count]) => ({ name, count })) }))
+    .sort((a, b) => b.last.localeCompare(a.last) || b.count - a.count);
+  seenDevices = { at: Date.now(), list };
+  return list;
+});
+
 for (const prefix of ['/api/fhir', '/fhir']) {
   app.all(prefix, (req, reply) => forward(req, reply, prefix));
   app.all(`${prefix}/*`, (req, reply) => forward(req, reply, prefix));

@@ -93,7 +93,7 @@ function Tile({ m }: { m: Metric }) {
     );
   };
   return (
-    <a className="metric" href={`#/activity${m.anchor ? `?at=${m.anchor}` : ''}`}>
+    <a className="metric" href={m.anchor === 'cpap' ? '#/devices?at=cpap' : `#/activity${m.anchor ? `?at=${m.anchor}` : ''}`}>
       <div className="metric-label">{m.label}</div>
       {body()}
     </a>
