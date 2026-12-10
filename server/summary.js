@@ -483,7 +483,7 @@ export function assemble(g, { now = Date.now(), uuid, software = 'Ferguson', tim
 
   // Sections, in the order the AU PS lists them
   const view = {
-    title: 'Australian Patient Summary',
+    title: '',
     generated: when,
     day,
     patient: {
@@ -494,6 +494,8 @@ export function assemble(g, { now = Date.now(), uuid, software = 'Ferguson', tim
     about: `Produced on ${fmtDate(day)} by ${nameOf(p) || 'the patient'} from their own health record, kept in ${software}. It has not been reviewed by a clinician.`,
     sections: [],
   };
+  // David's wording: "Patient Summary for [patient name] as of [date generated]"
+  view.title = `Patient Summary for ${view.patient.name || 'the patient'} as of ${fmtDate(day)}`;
   const sections = [];
   for (const [key, [code, display, title]] of Object.entries(SECTIONS)) {
     const list = g.sections[key];

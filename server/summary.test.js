@@ -47,6 +47,7 @@ test('a document Bundle with the Composition first and the AU PS profiles', asyn
   assert.equal(comp.resourceType, 'Composition');
   assert.equal(comp.type.coding[0].code, '60591-5');
   assert.equal(comp.status, 'final');
+  assert.equal(comp.title, 'Patient Summary for Alex Example as of 10 Dec 2026');
   assert.ok(comp.author.length >= 1 && comp.title && comp.date && comp.text.div.startsWith('<div xmlns="http://www.w3.org/1999/xhtml">'));
   assert.equal(bundle.entry[1].resource.resourceType, 'Patient');
   assert.ok(bundle.entry.every((e) => e.fullUrl === `urn:uuid:${e.resource.id}`));
