@@ -106,6 +106,17 @@ Documents waiting to join the record. Each shows a suggested title, date, kind a
 
 ![Documents to file](screens/documents-to-file.png)
 
+## Import FHIR files
+Records from another system that gives you FHIR rather than a PDF: a patient summary (such as an AU Patient Summary or IPS), a document, an export, a single record, or NDJSON with one record per line. Choose the file and Ferguson shows, before anything is saved:
+
+- what is **new to your record**, grouped by kind and ticked;
+- what is **already in your record**, with the record it matches, left out unless you tick it. Conditions, allergies, medicines and devices match on what they are, whatever the date, so a specialist's letter restating your history doesn't make a second condition. Results, visits, scripts and the like match on what they are, the day and, for results, the value. Clinicians and places match on name;
+- what is **not imported** and why: the cover sheet of a summary, history from the sending system, a type Ferguson doesn't keep, anything the sender marked entered in error, or an instruction to delete.
+
+Every Patient in the file stands for you: no second patient is made, and a file about someone else, or about two people, is stopped. Links between records in the file are kept; a link to a record you already have points at yours. The records you choose go in together, checked by the FHIR server against its profiles. If it refuses any of them, nothing is saved and each problem is shown against its record, with a button to leave that one out. Imported records are marked "to check" unless you say you have already checked them, and one Provenance record notes the file and your reason. Files are kept in the portal's data folder with what each one added.
+
+![Import FHIR files](screens/fhir-import.png)
+
 ## Data to check
 Everything that needs your decision, in collapsed sections with a count: questions raised while loading documents, conditions with no status, possible duplicates, suggested codes to accept or skip, records that fail their profile, and records read from a document that are still to be checked against it.
 

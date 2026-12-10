@@ -9,6 +9,7 @@ import { suggestFromPdf } from './suggest.js';
 import { readDocument, status as readerStatus, saveKey, removeKey, keyTail } from './reader.js';
 import { gather, assemble, notesFor, fileName } from './summary.js';
 import { renderPdf } from './summary-pdf.js';
+import { parseFile, plan as importPlan, planView, transaction as importTransaction, typesToCompare, resultDays, ImportError } from './fhir-import.js';
 import { KINDS as TX_KINDS, search as txSearch, lookup as txLookup, TxError, TERMINOLOGY_BASE } from './terminology.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -414,7 +415,8 @@ app.post('/api/inbox/:id', async (req, reply) => {
 // The page asks for a fresh one; the PDF and FHIR downloads that follow reuse it, so all three are the same document.
 const summaryReader = {
   async search(type, params = {}) {
-    let url = `${FHIR_BASE}/${type}?${new URLSearchParams({ _count: '500', ...params })}`;
+    // A parameter given as a list is sent once for each value (date=ge…&date=le…)
+    let url = `${FHIR_BASE}/${type}?${new URLSearchParams(Object.entries({ _count: '500', ...params }).flatMap(([k, v]) => (Array.isArray(v) ? v.map((x) => [k, x]) : [[k, v]])))}`;
     const out = [];
     while (url) {
       const r = await fetch(url, { headers: { accept: 'application/fhir+json', 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(120000) });
@@ -502,6 +504,129 @@ app.post('/api/summary/check', async (req, reply) => {
   const unknownProfile = issues.some((i) => /(unknown profile|profile reference)\s+'?https?:\/\/hl7\.org(\.au\/fhir\/ps|\/fhir\/uv\/ips)\/StructureDefinition\//i.test(i.text));
   await audit(`SUMMARY\tcheck\t${issues.filter((i) => ['error', 'fatal'].includes(i.severity)).length} errors\t${req.remoteLogin || 'local'}`);
   return { profilesInstalled: !unknownProfile, issues };
+});
+
+// Importing FHIR files (issue #1). A file is kept in the data folder with its plan, and nothing joins the record
+// until the person chooses what to add. The chosen records go in as one transaction: all of them, or none.
+const FHIR_IMPORT_DIR = path.join(DATA_DIR, 'fhir-imports');
+const FHIR_IMPORT_FILE = path.join(FHIR_IMPORT_DIR, 'imports.json');
+await mkdir(FHIR_IMPORT_DIR, { recursive: true });
+async function readImports() {
+  try { return JSON.parse(await readFile(FHIR_IMPORT_FILE, 'utf8')); } catch { return []; }
+}
+const writeImports = (list) => writeFile(FHIR_IMPORT_FILE, JSON.stringify(list, null, 2));
+async function recordPatient() {
+  const b = await (await fetch(`${FHIR_BASE}/Patient?_count=2`, { headers: { accept: 'application/fhir+json', 'cache-control': 'no-cache' }, signal: AbortSignal.timeout(30000) })).json();
+  const list = (b.entry ?? []).map((e) => e.resource).filter((r) => r?.resourceType === 'Patient');
+  if (!list.length) throw new ImportError('There is no patient in the record yet, so there is nothing to import into.', 409);
+  return list[0];
+}
+async function planFor(item) {
+  const parsed = parseFile(await readFile(path.join(FHIR_IMPORT_DIR, `${item.id}.json`), 'utf8'));
+  const existing = {};
+  for (const type of typesToCompare(parsed)) {
+    const params = type === 'DocumentReference' ? { _elements: 'identifier,type,description,date,status' }
+      // Tens of thousands of device readings are left out of the comparison: files rarely hold them, and reading them all is slow
+      : type === 'Observation' ? { '_tag:not': 'urn:x-health-portal:source|apple-health,urn:x-health-portal:source|sleephq' } : {};
+    existing[type] = await summaryReader.search(type, params);
+  }
+  // Device readings: only those on the days the file has results for, when there are not too many days to ask about
+  const days = existing.Observation ? resultDays(parsed) : [];
+  if (days.length && days.length <= 200) {
+    for (let i = 0; i < days.length; i += 8) {
+      const got = await Promise.all(days.slice(i, i + 8).map((d) => summaryReader.search('Observation', { _tag: 'urn:x-health-portal:source|apple-health,urn:x-health-portal:source|sleephq', date: [`ge${d}`, `le${d}`] })));
+      existing.Observation.push(...got.flat());
+    }
+  }
+  const me = await recordPatient();
+  return { parsed, me, plan: importPlan(parsed, existing, me) };
+}
+const importReply = (req, reply, e) => {
+  if (!(e instanceof ImportError)) req.log.error(e, 'FHIR import failed');
+  return reply.code(e instanceof ImportError ? e.status : 502).send({ error: e instanceof ImportError ? e.message : `The FHIR server could not be read: ${e.message}` });
+};
+app.get('/api/import/fhir', async () => (await readImports()).map(({ id, name, size, received, kind, counts, imported, status }) => ({ id, name, size, received, kind, counts, status, imported })).reverse());
+// Only this portal's own pages may send a file or add records (a page on another site could otherwise post here)
+const fromOtherSite = (req) => { const o = String(req.headers.origin || ''); return !!o && o.replace(/^https?:\/\//, '') !== String(req.headers.host || ''); };
+app.post('/api/import/fhir', async (req, reply) => {
+  if (fromOtherSite(req)) return reply.code(403).send({ error: 'not allowed from another site' });
+  const buf = Buffer.isBuffer(req.body) ? req.body : Buffer.alloc(0);
+  if (!buf.length) return reply.code(400).send({ error: 'Nothing was received. Choose a FHIR file in JSON or NDJSON.' });
+  let name = String(req.headers['x-filename'] || 'FHIR file.json');
+  try { name = decodeURIComponent(name); } catch { /* keep as sent */ }
+  name = name.replace(/[\u0000-\u001f\/:*?"<>|]/g, ' ').trim().slice(0, 150) || 'FHIR file.json';
+  try { parseFile(buf.toString('utf8')); } catch (e) { return importReply(req, reply, e); }
+  const sha256 = createHash('sha256').update(buf).digest('hex');
+  const list = await readImports();
+  const before = list.find((x) => x.sha256 === sha256 && x.status === 'imported');
+  const id = `${Date.now().toString(36)}${randomBytes(4).toString('hex')}`;
+  await writeFile(path.join(FHIR_IMPORT_DIR, `${id}.json`), buf);
+  const item = { id, name, size: buf.length, sha256, received: new Date().toISOString(), status: 'new' };
+  try {
+    const { plan } = await planFor(item);
+    Object.assign(item, { kind: plan.kind, counts: plan.counts });
+    list.push(item);
+    await writeImports(list);
+    await audit(`FHIR-IMPORT\treceived\t${id}\t${plan.kind}\t${buf.length}\t${req.remoteLogin || 'local'}`);
+    return { id, name, ...(before ? { importedBefore: before.imported?.when } : {}), ...planView(plan) };
+  } catch (e) { return importReply(req, reply, e); }
+});
+app.get('/api/import/fhir/:id', async (req, reply) => {
+  const item = (await readImports()).find((x) => x.id === req.params.id);
+  if (!item) return reply.code(404).send({ error: 'not found' });
+  try { const { plan } = await planFor(item); return { id: item.id, name: item.name, status: item.status, imported: item.imported, ...planView(plan) }; } catch (e) { return importReply(req, reply, e); }
+});
+app.post('/api/import/fhir/:id', async (req, reply) => {
+  if (fromOtherSite(req)) return reply.code(403).send({ error: 'not allowed from another site' });
+  let ask;
+  try { ask = JSON.parse(req.body.toString('utf8')); } catch { return reply.code(400).send({ error: 'bad JSON' }); }
+  if (!WRITES) return reply.code(403).send({ error: 'Saving is switched off in this version of the portal.' });
+  const list = await readImports();
+  const item = list.find((x) => x.id === req.params.id);
+  if (!item) return reply.code(404).send({ error: 'not found' });
+  if (item.status === 'imported') return reply.code(409).send({ error: 'This file has already been imported.' });
+  if (ask?.status === 'set-aside') { item.status = 'set-aside'; await writeImports(list); await audit(`FHIR-IMPORT\tset-aside\t${item.id}`); return { status: item.status }; }
+  if (!Array.isArray(ask?.include)) return reply.code(400).send({ error: 'include must list the records to add' });
+  let built, me;
+  try {
+    const p = await planFor(item);
+    me = p.me;
+    if (p.plan.person.match === 'different' && !ask.samePerson) throw new ImportError(`This file is about ${p.plan.person.fileName || 'someone'}${p.plan.person.fileBirthDate ? `, born ${p.plan.person.fileBirthDate}` : ''}. Confirm it is about you before importing it.`, 409);
+    built = importTransaction(p.plan, ask.include, { me: `Patient/${me.id}`, importId: item.id, checked: ask.checked === true, uuid: randomUUID });
+  } catch (e) { return importReply(req, reply, e); }
+  const r = await fetch(FHIR_BASE, {
+    method: 'POST', headers: { 'content-type': 'application/fhir+json', accept: 'application/fhir+json' }, body: JSON.stringify(built.bundle),
+    signal: AbortSignal.timeout(600000),
+  });
+  const body = await r.json().catch(() => null);
+  if (!r.ok || body?.resourceType !== 'Bundle') {
+    // Point each problem at the record it is about, in the words of the list the person saw
+    const issues = (body?.issue ?? []).filter((i) => i.severity === 'error' || i.severity === 'fatal').slice(0, 50).map((i) => {
+      const text = i.diagnostics ?? i.details?.text ?? '';
+      const n = /Bundle\.entry\[(\d+)\]/.exec(`${i.expression?.[0] ?? ''} ${i.location?.[0] ?? ''} ${text}`)?.[1];
+      const it = n != null ? built.adding[Number(n)] : undefined;
+      return { text, record: it ? `${it.type}: ${it.label}` : undefined, n: it?.n };
+    });
+    await audit(`FHIR-IMPORT\trefused\t${item.id}\tHTTP ${r.status}\t${issues.length} errors`);
+    return reply.code(422).send({ error: 'The FHIR server refused the import, so nothing was added.', issues });
+  }
+  const created = (body.entry ?? []).map((e) => /([A-Za-z]+\/[A-Za-z0-9.-]+)\/_history/.exec(e.response?.location ?? '')?.[1]).filter(Boolean);
+  // One Provenance record for the whole import: what was added, from which file, why, and by whom
+  const reason = String(ask.reason ?? '').trim().slice(0, 500) || `Imported from the FHIR file ${item.name}`;
+  const part = (code) => ({ coding: [{ system: 'http://terminology.hl7.org/CodeSystem/provenance-participant-type', code }] });
+  const prov = {
+    resourceType: 'Provenance', target: created.map((reference) => ({ reference })), recorded: new Date().toISOString(),
+    activity: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/v3-DataOperation', code: 'CREATE' }] }, reason: [{ text: reason }],
+    agent: [{ type: part('author'), who: { reference: `Patient/${me.id}`, display: me.name?.[0]?.text } }, { type: part('assembler'), who: { display: 'Health portal' } }],
+    entity: [{ role: 'source', what: { display: `FHIR file ${item.name}` } }],
+  };
+  const pr = await fetch(`${FHIR_BASE}/Provenance`, { method: 'POST', headers: { 'content-type': 'application/fhir+json', accept: 'application/fhir+json' }, body: JSON.stringify(prov) }).catch((e) => ({ ok: false, status: String(e) }));
+  if (!pr.ok) await audit(`PROVENANCE-FAILED\tFHIR-IMPORT\t${item.id}\t${pr.status}`);
+  item.status = 'imported';
+  item.imported = { when: new Date().toISOString(), created, checked: ask.checked === true, dropped: built.dropped.length, reason };
+  await writeImports(list);
+  await audit(`FHIR-IMPORT\timported\t${item.id}\t${created.length} records\t${req.remoteLogin || 'local'}`);
+  return { created, dropped: built.dropped };
 });
 
 // Terminology lookup: SNOMED CT-AU, AMT and LOINC. Only the words or code typed are sent to the terminology server.

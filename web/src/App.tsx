@@ -16,6 +16,7 @@ import { People } from './pages/People';
 import { Activity } from './pages/Activity';
 import { CarePlan } from './pages/CarePlan';
 import { ImportReview } from './pages/ImportReview';
+import { FhirImport } from './pages/FhirImport';
 import { BackBar } from './nav';
 import { AboutApp } from './pages/AboutApp';
 import { Reports } from './pages/Reports';
@@ -43,6 +44,7 @@ const NAV: { path: string; label: string; ready: boolean }[] = [
   { path: '/conditions', label: 'Conditions and history', ready: true },
   { path: '/people', label: 'Doctors and clinics', ready: true },
   { path: '/import', label: 'Documents to file', ready: true },
+  { path: '/fhir-import', label: 'Import FHIR files', ready: true },
   { path: '/quality', label: 'Data to check', ready: true },
   { path: '/codes', label: 'Look up a code', ready: true },
   { path: '/settings', label: 'Settings', ready: true },
@@ -82,6 +84,7 @@ export function App() {
   else if (path === '/care') page = <CarePlan />;
   else if (path === '/summary') page = <Summary />;
   else if (path === '/import') page = <ImportReview />;
+  else if (path === '/fhir-import') page = <FhirImport />;
   else if (path === '/timeline') page = <Timeline key={params.get('q') ?? ''} initialQ={params.get('q') ?? ''} />;
   else if (path === '/heatmap') page = <Heatmap />;
   else if (path === '/devices') page = <Devices at={params.get('at') ?? undefined} />;

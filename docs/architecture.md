@@ -57,6 +57,7 @@ flowchart LR
     prov["«component»<br/><b>Provenance and audit</b><br/>a reason for every write"]
     files["«component»<br/><b>File service</b><br/>stored PDFs and images"]
     inbox["«component»<br/><b>Inbox</b><br/>shared documents wait here;<br/>PDF text suggests title and date"]
+    fimport["«component»<br/><b>FHIR file import</b><br/>compare, choose,<br/>one transaction"]
     reader["«component»<br/><b>Document reader</b><br/><i>optional, monthly spending cap</i>"]
     cfg["«component»<br/><b>Settings and status</b>"]
     term["«component»<br/><b>Terminology lookup</b><br/>SNOMED CT-AU, AMT, LOINC;<br/>answers kept a day"]
@@ -72,6 +73,9 @@ flowchart LR
   web -- "/api/fhir" --> guard
   web -- "/api/file" --> files
   web -- "/api/inbox" --> inbox
+  web -- "/api/import/fhir" --> fimport
+  fimport -- "transaction, Provenance" --> fhir
+  fimport --> data
   web -- "/api/config<br/>/api/status" --> cfg
   guard -- "writes" --> prov
   guard -- "FHIR REST" --> fhir
@@ -100,6 +104,7 @@ All three run as Docker containers on one computer and publish their ports on `1
 - serves stored files (`/api/file/<id>`) from DocumentReference records;
 - receives documents shared from a phone (`/api/inbox`), reads the PDF's own text to suggest a title, date and provider, and holds each one until the person files it;
 - optionally sends a waiting document to Claude (Anthropic's API) to be read into draft results, within a monthly spending cap. This only happens if you save an API key;
+- imports FHIR files (`/api/import/fhir`, in `server/fhir-import.js`): a Bundle, a single resource or NDJSON is compared with the record and shown as a plan; the records chosen are sent to HAPI as one transaction, so they all go in or none do, with one Provenance record for the import. Files and what each added are kept in `data/fhir-imports/`;
 - builds an Australian Patient Summary on request (`/api/summary/*`, in `server/summary.js`): it reads the record, picks each section's entries, and returns a FHIR document Bundle, a PDF drawn from the same content, or the FHIR server's check of the Bundle against the AU PS profiles. Summaries are not stored;
 - looks up SNOMED CT-AU, AMT and LOINC codes for the Look up a code page and the edit pages (`/api/terminology/*`, in `server/terminology.js`). It asks a FHIR terminology server (CSIRO's public Ontoserver at `tx.ontoserver.csiro.au` unless `TERMINOLOGY_BASE` says otherwise) with `ValueSet/$expand` and `CodeSystem/$lookup`, sending only the words or code typed, and keeps answers for a day;
 - serves your settings from `config/`, falling back to `config.example/`.

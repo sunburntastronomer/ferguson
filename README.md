@@ -22,6 +22,7 @@ Ferguson is a record and a set of charts. **It is not medical advice and not a m
 - **Patient summary**: an Australian Patient Summary (HL7 AU PS) of the whole record, as a PDF to share and as a FHIR document another clinical system can import.
 - **Activity, sleep and vitals** from Apple Health, and CPAP and oximetry nights from SleepHQ.
 - **Documents to file**: share a PDF or photo from your phone, have it read (optionally by Claude), check it, then add it to the record.
+- **Import FHIR files**: bring in a patient summary, export or other FHIR file, see what is new and what you already have, and add only what you choose.
 - **Data to check**: everything uncertain is listed for you to decide. Nothing is silently guessed.
 - **Every change is kept** with its date and reason. Nothing is ever deleted.
 
