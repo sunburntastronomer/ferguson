@@ -380,13 +380,20 @@ export function assemble(g, { now = Date.now(), uuid, software = 'Ferguson', tim
     const id = ids.get(`${r.resourceType}/${r.id}`);
     const c = relink(clean(r, profileFor(r)), fullUrlOf);
     c.id = id;
+    // Pulse oximetry (59408-5) is a kind of oxygen saturation (2708-6); the vital signs profile looks for the general code
+    if (g.sections.vitals.includes(r) && has(c.code?.coding, LOINC, '59408-5') && !has(c.code?.coding, LOINC, '2708-6')) {
+      c.code.coding.unshift({ system: LOINC, code: '2708-6', display: 'Oxygen saturation in Arterial blood' });
+    }
     return { fullUrl: `urn:uuid:${id}`, resource: c };
   };
 
   // The patient: keep their identifiers; with none, the record's own number so the summary still names them
   const pEntry = entryFor(g.patient);
   if (!pEntry.resource.identifier?.length) {
-    pEntry.resource.identifier = [{ type: { text: 'Ferguson record number' }, system: FERGUSON_ID, value: g.patient.id }];
+    pEntry.resource.identifier = [{
+      type: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/v2-0203', code: 'MR', display: 'Medical record number' }], text: 'Ferguson record number' },
+      system: FERGUSON_ID, value: g.patient.id,
+    }];
   }
   const p = pEntry.resource;
   const patientRef = { reference: pEntry.fullUrl, display: nameOf(p) };

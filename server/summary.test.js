@@ -90,7 +90,7 @@ test('drafts, Ferguson bookkeeping and stored files stay out', async () => {
 test('sections hold what the demo patient has', async () => {
   const { view } = await summary();
   const sec = (k) => view.sections.find((s) => s.key === k);
-  assert.deepEqual(sec('medications').blocks[0].rows.map((r) => r[0]), ['Perindopril 5 mg tablet', 'Atorvastatin 20 mg tablet', 'Omeprazole 20 mg capsule', 'Ferrous sulfate 325 mg tablet']);
+  assert.deepEqual(sec('medications').blocks[0].rows.map((r) => r[0]), ['Perindopril 5 mg tablet', 'Atorvastatin 20 mg tablet', 'Omeprazole 20 mg capsule', 'Ferrous sulfate 325 mg modified release tablet']);
   assert.ok(sec('problems').blocks[0].rows.some((r) => r[0] === 'Obstructive sleep apnoea'));
   assert.ok(sec('past').blocks[0].rows.some((r) => r[0] === 'Broken left wrist'));
   assert.ok(sec('immunizations').blocks[0].rows.length >= 5);
@@ -121,4 +121,18 @@ test('an undated medicine says its date is unknown, and records with no AU PS pr
   const cp = bundle.entry.map((e) => e.resource).find((r) => r.resourceType === 'CarePlan');
   assert.ok(cp && cp.meta === undefined);
   assert.ok(!JSON.stringify(bundle).includes('"profile":[null]'));
+});
+
+test('valid UCUM codes, a coded patient identifier type, oximetry under the general oxygen saturation code, and resolved problems recorded once they ended', async () => {
+  const { bundle } = await summary();
+  const res = bundle.entry.map((e) => e.resource);
+  const ucum = JSON.stringify(res).match(/"system":"http:\/\/unitsofmeasure\.org","code":"[^"]*"/g) ?? [];
+  assert.ok(ucum.length > 0);
+  assert.ok(ucum.every((u) => !/"code":"(x10\^|mIU\/)/.test(u)), 'lab units use UCUM codes such as 10*9/L and m[IU]/L');
+  const p = res.find((r) => r.resourceType === 'Patient');
+  assert.equal(p.identifier[0].type.coding[0].code, 'MR');
+  const ox = res.find((r) => r.resourceType === 'Observation' && r.code?.coding?.some((c) => c.code === '59408-5'));
+  assert.ok(ox, 'the demo has an oximetry reading among its vital signs');
+  assert.ok(ox.code.coding.some((c) => c.system === 'http://loinc.org' && c.code === '2708-6'));
+  for (const c of res.filter((r) => r.resourceType === 'Condition' && r.abatementDateTime)) assert.ok(c.recordedDate >= c.abatementDateTime);
 });

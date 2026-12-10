@@ -36,7 +36,7 @@ export function build(now = Date.now()) {
     resourceType: 'Condition', clinicalStatus: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/condition-clinical', code: status }] },
     verificationStatus: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/condition-ver-status', code: 'confirmed' }] },
     category: [{ coding: [{ system: 'http://terminology.hl7.org/CodeSystem/condition-category', code: 'problem-list-item', display: 'Problem List Item' }] }],
-    code: { coding: [{ system: SCT, code: code[0], display: code[1] }], text }, subject, onsetDateTime: since, recordedDate: since, asserter: who(by), ...extra });
+    code: { coding: [{ system: SCT, code: code[0], display: code[1] }], text }, subject, onsetDateTime: since, recordedDate: extra.abatementDateTime ?? since, asserter: who(by), ...extra }); // a resolved problem is recorded once it has ended, never before
   const osa = cond('Obstructive sleep apnoea', ['78275009', 'Obstructive sleep apnoea syndrome'], '2019-08-14', resp);
   const htn = cond('High blood pressure', ['38341003', 'Hypertension'], '2016-03-02', gp);
   const lipids = cond('High cholesterol', ['13644009', 'Hypercholesterolaemia'], '2017-05-20', gp);
@@ -46,13 +46,14 @@ export function build(now = Date.now()) {
   cond('Broken left wrist', ['263204007', 'Fracture of wrist'], '2012-07-03', gp, 'resolved', { abatementDateTime: '2012-09-20' });
 
   // ---- medicines ----
-  const med = (name, ingredient, cls) => add({ resourceType: 'Medication', code: { text: name }, ingredient: [{ itemCodeableConcept: { text: ingredient } }], extension: [{ url: 'urn:x-health-portal:medicine-class', valueString: cls }] });
-  const mPer = med('Perindopril 5 mg tablet', 'Perindopril', 'ACE inhibitor'), mAto = med('Atorvastatin 20 mg tablet', 'Atorvastatin', 'Statin'),
-    mOme = med('Omeprazole 20 mg capsule', 'Omeprazole', 'Proton pump inhibitor'), mFer = med('Ferrous sulfate 325 mg tablet', 'Iron', 'Iron supplement'),
+  // Current medicines carry their AMT (SNOMED CT-AU) medicinal product unit of use code, checked on the CSIRO Ontoserver
+  const med = (name, ingredient, cls, amt) => add({ resourceType: 'Medication', code: { ...(amt ? { coding: [{ system: SCT, code: amt[0], display: amt[1] }] } : {}), text: name }, ingredient: [{ itemCodeableConcept: { text: ingredient } }], extension: [{ url: 'urn:x-health-portal:medicine-class', valueString: cls }] });
+  const mPer = med('Perindopril 5 mg tablet', 'Perindopril', 'ACE inhibitor', ['21966011000036105', 'Perindopril arginine 5 mg tablet']), mAto = med('Atorvastatin 20 mg tablet', 'Atorvastatin', 'Statin', ['22784011000036109', 'Atorvastatin 20 mg tablet']),
+    mOme = med('Omeprazole 20 mg capsule', 'Omeprazole', 'Proton pump inhibitor', ['75861000036107', 'Omeprazole 20 mg enteric capsule']), mFer = med('Ferrous sulfate 325 mg modified release tablet', 'Iron', 'Iron supplement', ['62023011000036106', 'Ferrous sulfate 325 mg (iron 105 mg) modified release tablet']),
     mAmo = med('Amoxicillin 500 mg capsule', 'Amoxicillin', 'Antibiotic'), mDox = med('Doxycycline 100 mg tablet', 'Doxycycline', 'Antibiotic'),
     mCef = med('Cefalexin 500 mg capsule', 'Cefalexin', 'Antibiotic'), mPred = med('Prednisolone 25 mg tablet', 'Prednisolone', 'Systemic corticosteroid');
   const taking = (m, dose, since, why, order, status = 'active', end) => add({
-    resourceType: 'MedicationStatement', status, medicationCodeableConcept: { text: m.code.text }, subject, dateAsserted: day(30), informationSource: subject,
+    resourceType: 'MedicationStatement', status, medicationCodeableConcept: { ...(m.code.coding ? { coding: m.code.coding } : {}), text: m.code.text }, subject, dateAsserted: day(30), informationSource: subject,
     effectivePeriod: { start: since, ...(end ? { end } : {}) }, dosage: [{ text: dose }], ...(why ? { reasonReference: [ref(why, why.code.text)] } : {}),
     ...(order ? { extension: [{ url: 'urn:x-health-portal:display-order', valueInteger: order }] } : {}) });
   taking(mPer, 'One tablet each morning', '2016-03-10', htn, 1);
@@ -82,6 +83,8 @@ export function build(now = Date.now()) {
 
   // ---- pathology: a blood test every six months for eight years ----
   // name, LOINC, display, unit, low, high, start value, end value, noise
+  // Units are shown as labs write them; the UCUM code for each is in UCUM_CODE when it differs
+  const UCUM_CODE = { 'x10^9/L': '10*9/L', 'mIU/L': 'm[IU]/L' };
   const TESTS = [
     ['Ferritin', '2276-4', 'Ferritin [Mass/volume] in Serum or Plasma', 'ug/L', 30, 300, 95, 68, 0.12, 'dip'],
     ['Iron', '14798-3', 'Iron [Moles/volume] in Serum or Plasma', 'umol/L', 10, 30, 17, 15, 0.15, 'dip'],
@@ -114,8 +117,8 @@ export function build(now = Date.now()) {
       v = round(jitter(v, noise), v < 10 ? 1 : 0);
       results.push(add({ resourceType: 'Observation', status: 'final', ...(i === visits - 1 ? { meta: { tag: [REVIEW] } } : {}),
         category: [{ coding: [{ system: CAT, code: 'laboratory', display: 'Laboratory' }] }], code: { coding: [{ system: LOINC, code, display }], text: name }, subject,
-        effectiveDateTime: date, performer: [ref(lab, lab.name)], valueQuantity: q(v, unit),
-        referenceRange: [{ ...(low != null ? { low: q(low, unit) } : {}), ...(high != null ? { high: q(high, unit) } : {}) }] }));
+        effectiveDateTime: date, performer: [ref(lab, lab.name)], valueQuantity: q(v, unit, UCUM_CODE[unit]),
+        referenceRange: [{ ...(low != null ? { low: q(low, unit, UCUM_CODE[unit]) } : {}), ...(high != null ? { high: q(high, unit, UCUM_CODE[unit]) } : {}) }] }));
     }
     lastResults = results;
     lastReport = add({ resourceType: 'DiagnosticReport', status: 'final', ...(i === visits - 1 ? { meta: { tag: [REVIEW] } } : {}), category: [{ coding: [{ system: 'http://terminology.hl7.org/CodeSystem/v2-0074', code: 'LAB' }] }],
@@ -158,13 +161,14 @@ export function build(now = Date.now()) {
     add({ resourceType: 'Observation', status: 'final', category: vital, code: { coding: [{ system: LOINC, code: '8867-4', display: 'Heart rate' }], text: 'Heart rate' }, subject, effectiveDateTime: d, performer: at, valueQuantity: q(Math.round(jitter(66, 0.08)), 'beats/min', '/min') });
   }
   const vax = (text, code, ago) => add({ resourceType: 'Immunization', status: 'completed', vaccineCode: { coding: [{ system: SCT, code: code[0], display: code[1] }], text }, patient: subject, occurrenceDateTime: day(ago), primarySource: true, performer: [{ actor: who(gp) }] });
-  for (let y = 0; y < 6; y++) vax('Influenza vaccine', ['46233009', 'Influenza virus vaccine'], 240 + y * 365);
-  vax('COVID-19 vaccine', ['1119349007', 'SARS-CoV-2 mRNA vaccine'], 600); vax('COVID-19 vaccine', ['1119349007', 'SARS-CoV-2 mRNA vaccine'], 1500);
-  vax('Tetanus and diphtheria booster', ['59999009', 'Diphtheria + tetanus vaccine'], 2300);
-  add({ resourceType: 'AllergyIntolerance', clinicalStatus: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical', code: 'active' }] }, code: { text: 'Sulfonamide antibiotics' }, patient: subject, reaction: [{ manifestation: [{ text: 'Rash' }] }] });
+  for (let y = 0; y < 6; y++) vax('Influenza vaccine', ['1181000221105', 'Influenza virus antigen only vaccine product'], 240 + y * 365);
+  vax('COVID-19 vaccine', ['1119349007', 'SARS-CoV-2 mRNA vaccine'], 600); vax('COVID-19 vaccine', ['1119349007', 'SARS-CoV-2 mRNA vaccine'], 1500); // vaccine codes are vaccine products (under 787859002), as the IPS vaccines value set asks
+  vax('Tetanus and diphtheria booster', ['871826000', 'Clostridium tetani and Corynebacterium diphtheriae antigens only vaccine product'], 2300);
+  add({ resourceType: 'AllergyIntolerance', clinicalStatus: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical', code: 'active' }] }, code: { coding: [{ system: SCT, code: '387406002', display: 'Sulfonamide' }], text: 'Sulfonamide antibiotics' }, patient: subject,
+    reaction: [{ manifestation: [{ coding: [{ system: SCT, code: '271807003', display: 'Rash' }], text: 'Rash' }] }] });
   add({ resourceType: 'FamilyMemberHistory', status: 'completed', patient: subject, relationship: { text: 'Father' }, deceasedBoolean: true, condition: [{ code: { text: 'Heart attack' }, onsetAge: { value: 62, unit: 'years' } }] });
   add({ resourceType: 'FamilyMemberHistory', status: 'completed', patient: subject, relationship: { text: 'Mother' }, condition: [{ code: { text: 'Type 2 diabetes' }, onsetAge: { value: 70, unit: 'years' } }] });
-  add({ resourceType: 'Procedure', status: 'completed', code: { text: 'Colonoscopy' }, subject, performedDateTime: day(1700), note: [{ text: 'Normal. Repeat in ten years.' }] });
+  add({ resourceType: 'Procedure', status: 'completed', code: { coding: [{ system: SCT, code: '73761001', display: 'Colonoscopy' }], text: 'Colonoscopy' }, subject, performedDateTime: day(1700), note: [{ text: 'Normal. Repeat in ten years.' }] });
   add({ resourceType: 'ServiceRequest', status: 'active', intent: 'order', code: { text: 'Referral: follow-up CT chest in 12 months' }, subject, authoredOn: day(35), requester: who(gp), performer: [ref(rad, rad.name)] });
 
   // ---- a pharmacogenomic report ----
