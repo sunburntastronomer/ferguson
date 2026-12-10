@@ -63,9 +63,10 @@ const comp = (o: Obs, code: string) => o.component?.find((c) => c.code?.coding?.
 const compText = (o: Obs, code: string) => { const c = comp(o, code); return c?.valueString ?? c?.valueCodeableConcept?.text ?? ''; };
 const geneOf = (o: Obs) => comp(o, '48018-6')?.valueCodeableConcept?.coding?.[0]?.display ?? o.code?.text ?? '';
 const genotype = (o: Obs) => o.valueCodeableConcept?.text ?? o.valueString ?? '';
-const phenotype = (o: Obs) => o.interpretation?.[0]?.text ?? compText(o, 'phenotype');
+// The phenotype and the guidance action live in components; older records kept them as interpretation text
+const phenotype = (o: Obs) => compText(o, 'phenotype') || (o.interpretation?.[0]?.text ?? '');
 const drugOf = (o: Obs) => compText(o, '51963-7');
-const classOf = (o: Obs) => o.interpretation?.[0]?.text ?? '';
+const classOf = (o: Obs) => compText(o, 'action') || (o.interpretation?.[0]?.text ?? '');
 const isFor = (g: Obs, gene: Obs) => !!g.derivedFrom?.some((r) => r.reference === `Observation/${gene.id}`);
 
 function Badge({ cls }: { cls: string }) {

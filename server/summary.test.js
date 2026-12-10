@@ -90,7 +90,7 @@ test('drafts, Ferguson bookkeeping and stored files stay out', async () => {
 test('sections hold what the demo patient has', async () => {
   const { view } = await summary();
   const sec = (k) => view.sections.find((s) => s.key === k);
-  assert.deepEqual(sec('medications').blocks[0].rows.map((r) => r[0]), ['Perindopril 5 mg tablet', 'Atorvastatin 20 mg tablet', 'Omeprazole 20 mg capsule', 'Ferrous sulfate 325 mg tablet']);
+  assert.deepEqual(sec('medications').blocks[0].rows.map((r) => r[0]), ['Perindopril 5 mg tablet', 'Atorvastatin 20 mg tablet', 'Omeprazole 20 mg capsule', 'Ferrous sulfate 325 mg modified release tablet']);
   assert.ok(sec('problems').blocks[0].rows.some((r) => r[0] === 'Obstructive sleep apnoea'));
   assert.ok(sec('past').blocks[0].rows.some((r) => r[0] === 'Broken left wrist'));
   assert.ok(sec('immunizations').blocks[0].rows.length >= 5);
@@ -108,4 +108,66 @@ test('the PDF draws and names the file sensibly', async () => {
   assert.ok(pdf.length > 3000);
   assert.equal(fileName(view, 'pdf'), '2026-12-10 Australian Patient Summary - Alex Example.pdf');
   assert.equal(plain('≥ 5 → µg'), '>= 5 -> µg');
+});
+
+test('an undated medicine says its date is unknown, and records with no AU PS profile get no empty meta', async () => {
+  const resources = build(NOW);
+  const st = resources.find((r) => r.resourceType === 'MedicationStatement' && r.status === 'active');
+  delete st.effectivePeriod;
+  resources.push({ resourceType: 'CarePlan', id: 'cp1', status: 'active', intent: 'plan', title: 'Made-up plan', subject: { reference: `Patient/${resources[0].id}` } });
+  const { bundle } = await summary(resources);
+  const ms = bundle.entry.map((e) => e.resource).filter((r) => r.resourceType === 'MedicationStatement');
+  assert.ok(ms.every((r) => r.effectivePeriod || r.effectiveDateTime || r._effectiveDateTime?.extension?.[0]?.valueCode === 'unknown'));
+  const cp = bundle.entry.map((e) => e.resource).find((r) => r.resourceType === 'CarePlan');
+  assert.ok(cp && cp.meta === undefined);
+  assert.ok(!JSON.stringify(bundle).includes('"profile":[null]'));
+});
+
+test('valid UCUM codes, a coded patient identifier type, oximetry under the general oxygen saturation code, and resolved problems recorded once they ended', async () => {
+  const { bundle } = await summary();
+  const res = bundle.entry.map((e) => e.resource);
+  const ucum = JSON.stringify(res).match(/"system":"http:\/\/unitsofmeasure\.org","code":"[^"]*"/g) ?? [];
+  assert.ok(ucum.length > 0);
+  assert.ok(ucum.every((u) => !/"code":"(x10\^|mIU\/)/.test(u)), 'lab units use UCUM codes such as 10*9/L and m[IU]/L');
+  const p = res.find((r) => r.resourceType === 'Patient');
+  assert.equal(p.identifier[0].type.coding[0].code, 'MR');
+  const ox = res.find((r) => r.resourceType === 'Observation' && r.code?.coding?.some((c) => c.code === '59408-5'));
+  assert.ok(ox, 'the demo has an oximetry reading among its vital signs');
+  assert.ok(ox.code.coding.some((c) => c.system === 'http://loinc.org' && c.code === '2708-6'));
+  for (const c of res.filter((r) => r.resourceType === 'Condition' && r.abatementDateTime)) assert.ok(c.recordedDate >= c.abatementDateTime);
+});
+
+test('every entry carries its own short narrative, and section codes use LOINC display names', async () => {
+  const { bundle } = await summary();
+  for (const e of bundle.entry) {
+    const div = e.resource.text?.div ?? '';
+    assert.ok(div.startsWith('<div xmlns="http://www.w3.org/1999/xhtml">') && div.length > 50, `${e.resource.resourceType} has a narrative`);
+  }
+  const comp = bundle.entry[0].resource;
+  const display = (code) => comp.section.find((s) => s.code.coding[0].code === code)?.code.coding[0].display;
+  assert.equal(display('11369-6'), 'History of Immunization note');
+  assert.equal(display('8716-3'), 'Vital signs note');
+});
+
+test('genomic phenotypes are coded, interpretation holds codes only, and home-device vitals are self-measured with coded parts only', async () => {
+  const resources = build(NOW);
+  // An older record that still keeps its phenotype as interpretation text
+  const old = resources.find((r) => r.resourceType === 'Observation' && r.code?.text === 'CYP2C9');
+  old.interpretation = [{ text: 'Normal Metabolizer' }];
+  const { bundle, view } = await summary(resources);
+  const res = bundle.entry.map((e) => e.resource);
+  const gx = res.filter((r) => (r.category ?? []).some((c) => (c.coding ?? []).some((x) => x.code === 'GE')));
+  assert.ok(gx.length >= 7);
+  for (const o of gx) assert.ok((o.interpretation ?? []).every((i) => i.coding?.length), 'no text-only interpretation');
+  const cyp2c9 = gx.find((o) => o.code.text === 'CYP2C9');
+  assert.ok(cyp2c9.note.some((n) => n.text === 'Interpretation: Normal Metabolizer'), 'old interpretation text kept as a note');
+  const phen = gx.find((o) => o.code.text === 'CYP2C19').component.find((c) => c.code.text === 'Phenotype').valueCodeableConcept;
+  assert.deepEqual(phen.coding[0], { system: 'http://loinc.org', code: 'LA25390-8', display: 'Rapid metabolizer' });
+  const results = view.sections.find((s) => s.key === 'results').blocks;
+  assert.ok(results.find((b) => b.caption === 'Genomic results').rows.some((r) => r[0] === 'CYP2C19' && r[2] === 'Rapid Metabolizer'));
+  assert.ok(results.find((b) => b.caption.startsWith('Prescribing guidance')).rows.some((r) => r[0] === 'Simvastatin' && r[2] === 'Consider alternatives'));
+  const patient = bundle.entry.find((e) => e.resource.resourceType === 'Patient').fullUrl;
+  const ox = res.find((r) => r.resourceType === 'Observation' && r.code?.coding?.some((c) => c.code === '59408-5'));
+  assert.equal(ox.performer[0].reference, patient);
+  assert.ok((ox.component ?? []).every((c) => c.code?.coding?.length));
 });

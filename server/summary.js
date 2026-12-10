@@ -42,17 +42,17 @@ const VITALS = [
   ['8310-5', 'Body temperature'], ['8302-2', 'Height'], ['29463-7', 'Weight'], ['39156-5', 'Body mass index'], ['8280-0', 'Waist circumference'],
 ];
 
-// Section codes and titles from the AU PS Composition profile
+// Section codes and titles from the AU PS Composition profile; the displays are LOINC's own
 export const SECTIONS = {
   problems: ['11450-4', 'Problem list - Reported', 'Problems'],
   allergies: ['48765-2', 'Allergies and adverse reactions Document', 'Allergies and intolerances'],
   medications: ['10160-0', 'History of Medication use Narrative', 'Medicines'],
-  immunizations: ['11369-6', 'History of Immunization Narrative', 'Immunisations'],
-  results: ['30954-2', 'Relevant diagnostic tests/laboratory data Narrative', 'Results'],
+  immunizations: ['11369-6', 'History of Immunization note', 'Immunisations'],
+  results: ['30954-2', 'Relevant diagnostic tests/laboratory data note', 'Results'],
   procedures: ['47519-4', 'History of Procedures Document', 'Procedures'],
-  vitals: ['8716-3', 'Vital signs', 'Vital signs'],
+  vitals: ['8716-3', 'Vital signs note', 'Vital signs'],
   plans: ['18776-5', 'Plan of care note', 'Plan of care'],
-  past: ['11348-0', 'History of Past illness Narrative', 'Past problems'],
+  past: ['11348-0', 'History of Past illness note', 'Past problems'],
 };
 const REQUIRED = ['problems', 'allergies', 'medications'];
 
@@ -73,6 +73,12 @@ const medName = (s) => s.medicationCodeableConcept?.text || s.medicationReferenc
 const refText = (refs) => (refs ?? []).map((r) => r.display).filter(Boolean).join(', ');
 const notes = (r) => (r.note ?? []).map((n) => n.text).filter(Boolean).join(' ');
 const isDevice = (o) => !!o.meta?.tag?.some((t) => t.system === 'urn:x-health-portal:source');
+const isGenomic = (o) => (o.category ?? []).some((c) => has(c.coding, 'http://terminology.hl7.org/CodeSystem/v2-0074', 'GE'));
+// A genomic result's parts, found by Ferguson's own component codes (urn:x-health-portal:genomics)
+const gxPart = (o, code) => o.component?.find((c) => has(c.code?.coding, GX, code));
+/** What a gene result means (its phenotype), and what a prescribing-guidance result asks the prescriber to do. Older records kept both in interpretation. */
+export const phenotypeOf = (o) => textOf(gxPart(o, 'phenotype')?.valueCodeableConcept) || (o.interpretation ?? []).map(textOf).join(', ');
+export const actionOf = (o) => textOf(gxPart(o, 'action')?.valueCodeableConcept) || (o.interpretation ?? []).map(textOf).join(', ');
 const resultOk = (o) => ['final', 'amended', 'corrected'].includes(o.status) && !isDraft(o);
 function monthsBefore(now, months) {
   const d = new Date(now);
@@ -231,6 +237,27 @@ function refsIn(r) {
 
 const esc = (s) => String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
+/** A one-line narrative for an entry, so every resource can be read on its own (FHIR dom-6). Made from what the entry holds, nothing more. */
+export function entryText(r) {
+  const name = r.resourceType === 'MedicationStatement' ? medName(r)
+    : ['Patient', 'Practitioner', 'RelatedPerson'].includes(r.resourceType) ? nameOf(r)
+    : r.resourceType === 'Organization' ? r.name
+    : r.resourceType === 'Device' ? r.deviceName?.[0]?.name
+    : r.resourceType === 'CarePlan' ? (r.title || r.description)
+    : textOf(r.code ?? r.vaccineCode);
+  const when = r.resourceType === 'Patient' ? (r.birthDate && `born ${fmtDate(r.birthDate)}`)
+    : fmtDate(r.onsetDateTime ?? r.onsetPeriod?.start ?? r.occurrenceDateTime ?? r.performedDateTime ?? r.performedPeriod?.start
+      ?? r.effectivePeriod?.start ?? r.effectiveDateTime ?? r.issued ?? r.recordedDate ?? r.period?.start);
+  const detail = r.resourceType === 'Observation' ? valueOf(r)
+    : r.resourceType === 'Condition' ? statusText(r)
+    : r.resourceType === 'MedicationStatement' ? r.dosage?.[0]?.text
+    : r.resourceType === 'DiagnosticReport' ? r.conclusion
+    : r.resourceType === 'AllergyIntolerance' ? (r.reaction ?? []).flatMap((x) => (x.manifestation ?? []).map(textOf)).join(', ')
+    : '';
+  const line = [name || r.resourceType, detail, when].filter(Boolean).join('. ');
+  return { status: 'generated', div: `<div xmlns="http://www.w3.org/1999/xhtml"><p>${esc(line)}</p></div>` };
+}
+
 /** One block of a section: an optional caption, then a table. */
 function block(caption, columns, rows) { return { caption, columns, rows: rows.map((r) => r.map((c) => String(c ?? ''))) }; }
 
@@ -275,9 +302,9 @@ function sectionBlocks(key, list, g) {
       if (g.labLatest.length) out.push(block(`Latest result of each test since ${fmtDate(g.resultsFrom)}`, ['Test', 'Result', 'Range', 'Flag', 'Date'],
         g.labLatest.map((o) => [textOf(o.code), valueOf(o), rangeOf(o), flagOf(o), fmtDate(obsDate(o))])));
       if (g.genes.length) out.push(block('Genomic results', ['Gene', 'Result', 'Meaning', 'Date'],
-        g.genes.map((o) => [textOf(o.code), valueOf(o), (o.interpretation ?? []).map(textOf).join(', '), fmtDate(obsDate(o))])));
+        g.genes.map((o) => [textOf(o.code), valueOf(o), phenotypeOf(o), fmtDate(obsDate(o))])));
       if (g.guidance.length) out.push(block('Prescribing guidance from genomic results', ['Medicine', 'Guidance', 'Action'],
-        g.guidance.map((o) => [o.component?.map((c) => textOf(c.valueCodeableConcept)).find(Boolean) ?? textOf(o.code), valueOf(o), (o.interpretation ?? []).map(textOf).join(', ')])));
+        g.guidance.map((o) => [textOf(o.component?.find((c) => has(c.code?.coding, LOINC, '51963-7'))?.valueCodeableConcept) || textOf(o.code), valueOf(o), actionOf(o)])));
       if (g.written.length) out.push(block(`Imaging and other reports since ${fmtDate(g.resultsFrom)}`, ['Report', 'Date', 'Conclusion'],
         g.written.map((r) => [textOf(r.code), fmtDate(reportDate(r)), r.conclusion ?? ''])));
       return out;
@@ -324,7 +351,11 @@ function clean(r, profile) {
   const { meta: _m, text: _t, ...rest } = r;
   const c = walk(rest);
   if (c.resourceType === 'DiagnosticReport') delete c.presentedForm;
-  c.meta = { profile: [profile] };
+  // AU PS makes when a medicine was taken mandatory: with no date recorded, say it is unknown rather than leave it out
+  if (c.resourceType === 'MedicationStatement' && !c.effectiveDateTime && !c.effectivePeriod) {
+    c._effectiveDateTime = { extension: [{ url: 'http://hl7.org/fhir/StructureDefinition/data-absent-reason', valueCode: 'unknown' }] };
+  }
+  if (profile) c.meta = { profile: [profile] };
   return c;
 }
 
@@ -376,13 +407,37 @@ export function assemble(g, { now = Date.now(), uuid, software = 'Ferguson', tim
     const id = ids.get(`${r.resourceType}/${r.id}`);
     const c = relink(clean(r, profileFor(r)), fullUrlOf);
     c.id = id;
+    if (g.sections.vitals.includes(r)) {
+      // Pulse oximetry (59408-5) is a kind of oxygen saturation (2708-6); the vital signs profile looks for the general code
+      if (has(c.code?.coding, LOINC, '59408-5') && !has(c.code?.coding, LOINC, '2708-6')) {
+        c.code.coding.unshift({ system: LOINC, code: '2708-6', display: 'Oxygen saturation in Arterial blood' });
+      }
+      // A home device's extra figures (lowest reading and the like) have no standard code: they stay in Ferguson, not the summary
+      if (c.component) { c.component = c.component.filter((x) => x.code?.coding?.length); if (!c.component.length) delete c.component; }
+      // A reading from the person's own watch, scale or monitor was measured by the person
+      const self = fullUrlOf.get(`Patient/${g.patient.id}`);
+      if (isDevice(r) && !c.performer?.length && self) c.performer = [{ reference: self, display: nameOf(g.patient) }];
+    }
+    if (isGenomic(r)) {
+      // Interpretation takes coded values only; words alone (such as an old "Rapid Metabolizer") move to a note so nothing is lost
+      const words = (c.interpretation ?? []).filter((i) => !i.coding?.length).map(textOf).filter(Boolean);
+      if (words.length) {
+        c.interpretation = c.interpretation.filter((i) => i.coding?.length);
+        if (!c.interpretation.length) delete c.interpretation;
+        c.note = [...(c.note ?? []), ...words.map((t) => ({ text: `Interpretation: ${t}` }))];
+      }
+    }
+    c.text = entryText(c);
     return { fullUrl: `urn:uuid:${id}`, resource: c };
   };
 
   // The patient: keep their identifiers; with none, the record's own number so the summary still names them
   const pEntry = entryFor(g.patient);
   if (!pEntry.resource.identifier?.length) {
-    pEntry.resource.identifier = [{ type: { text: 'Ferguson record number' }, system: FERGUSON_ID, value: g.patient.id }];
+    pEntry.resource.identifier = [{
+      type: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/v2-0203', code: 'MR', display: 'Medical record number' }], text: 'Ferguson record number' },
+      system: FERGUSON_ID, value: g.patient.id,
+    }];
   }
   const p = pEntry.resource;
   const patientRef = { reference: pEntry.fullUrl, display: nameOf(p) };
@@ -417,6 +472,7 @@ export function assemble(g, { now = Date.now(), uuid, software = 'Ferguson', tim
   }
 
   const device = { resourceType: 'Device', id: deviceId, deviceName: [{ name: software, type: 'user-friendly-name' }], type: { text: 'Personal health record software' } };
+  device.text = entryText(device);
   const composition = {
     resourceType: 'Composition', id: compId,
     meta: { profile: [`${PS}au-ps-composition`] },

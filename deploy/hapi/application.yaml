@@ -43,6 +43,12 @@ hapi:
         name: hl7.fhir.au.ps
         version: 1.0.0
         installMode: STORE_AND_INSTALL
+      # AU PS is built on the International Patient Summary. HAPI does not fetch it by itself,
+      # and without it checking a summary fails.
+      uv_ips:
+        name: hl7.fhir.uv.ips
+        version: 2.0.1
+        installMode: STORE_AND_INSTALL
     validation:
       requests_enabled: true
       responses_enabled: false
