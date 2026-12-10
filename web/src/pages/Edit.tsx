@@ -1,10 +1,12 @@
-import { useEffect, useMemo, useState } from 'react';
+import { Fragment, useEffect, useMemo, useState } from 'react';
 import { DEVICE_KINDS } from './Devices';
 import { cached, clearCache, history, read, reportQuality, save, searchAll, validate, type Issue } from '../fhir';
 import { fmtDate, isDraft, NEEDS_REVIEW, testKeyOf } from '../data';
 import { useLoad } from '../useLoad';
 import { href } from '../router';
 import { Files } from '../Files';
+import { CodeFinder, systemName, type Picked } from '../Terminology';
+import type { Kind } from '../Terminology';
 import { AI_CLINICAL, AI_VERIFICATION, CATEGORIES, CLINICAL as AI_STATUS, CRITICALITY, SCT, SEVERITY, TYPES as AI_TYPES, VERIFICATION as AI_VER } from '../allergy';
 
 // Records are edited as plain JSON; the server's validator is the judge of what is allowed.
@@ -21,6 +23,15 @@ interface Field {
   hidden?: boolean;             // only used to describe changes in the history
   get: (r: R) => string;
   set?: (r: R, v: string) => void;
+  /** A code box: what the Look up button searches, and the concept whose coding gets the picked code's name */
+  lookup?: { kinds: Kind[]; system: string; concept: (r: R) => R };
+}
+
+/** The code system's coding in a concept, replaced by `code` (or removed when empty), keeping any other codings. */
+function setCoding(cc: R, system: string, code: string) {
+  const rest = (cc.coding ?? []).filter((c: R) => c.system !== system);
+  const old = (cc.coding ?? []).find((c: R) => c.system === system && c.code === code);
+  cc.coding = code ? [old ?? { system, code }, ...rest] : rest;
 }
 
 const DATE_RE = /^\d{4}(-\d{2}(-\d{2}(T.+)?)?)?$/;
@@ -109,6 +120,7 @@ export function fieldsFor(r: R): Field[] {
       { key: 'name', label: 'Test', kind: 'text', path: 'Observation.code',
         get: (x) => x.code?.text ?? x.code?.coding?.[0]?.display ?? '', set: (x, v) => { (x.code ??= {}).text = v.trim(); } },
       { key: 'loinc', label: 'LOINC code', kind: 'text', path: 'Observation.code.coding',
+        lookup: { kinds: ['loinc-lab', 'loinc'], system: LOINC, concept: (x) => (x.code ??= {}) },
         help: `${loincName ? `${loincName}. ` : loinc ? '' : 'No LOINC code on this result. '}Changing it here changes this one result only; results are charted together by this code. Leave empty for none.`,
         get: (x) => x.code?.coding?.find((c: R) => c.system === LOINC)?.code ?? '',
         set: (x, v) => {
@@ -157,6 +169,7 @@ export function fieldsFor(r: R): Field[] {
       { key: 'name', label: 'Report', kind: 'text', path: 'DiagnosticReport.code', wide: true,
         get: (x) => x.code?.text ?? x.code?.coding?.[0]?.display ?? '', set: (x, v) => { (x.code ??= {}).text = v.trim(); } },
       { key: 'loinc', label: 'LOINC code', kind: 'text', path: 'DiagnosticReport.code.coding',
+        lookup: { kinds: ['loinc', 'loinc-lab'], system: LOINC, concept: (x) => (x.code ??= {}) },
         help: `${lc?.display ? `${lc.display}. ` : lc ? '' : 'No LOINC code on this report. '}Leave empty for none.`,
         get: (x) => x.code?.coding?.find((c: R) => c.system === LOINC)?.code ?? '',
         set: (x, v) => {
@@ -177,6 +190,11 @@ export function fieldsFor(r: R): Field[] {
         help: r.medicationReference ? 'Linked to a medicine record, so the name is fixed here' : 'Name and strength, such as Telmisartan 40 mg',
         get: (x) => x.medicationCodeableConcept?.text ?? x.medicationReference?.display ?? '',
         set: r.medicationReference ? undefined : (x, v) => { x.medicationCodeableConcept = { ...(x.medicationCodeableConcept ?? {}), text: v.trim() }; } },
+      ...(r.medicationReference ? [] : [{ key: 'amt', label: 'AMT code', kind: 'text', path: 'MedicationStatement.medication',
+        lookup: { kinds: ['medicine'], system: SCT, concept: (x: R) => (x.medicationCodeableConcept ??= {}) },
+        help: `${r.medicationCodeableConcept?.coding?.find((c: R) => c.system === SCT)?.display ? `${r.medicationCodeableConcept.coding.find((c: R) => c.system === SCT).display}. ` : ''}Optional: the medicine's Australian Medicines Terminology code. Leave empty for none.`,
+        get: (x: R) => x.medicationCodeableConcept?.coding?.find((c: R) => c.system === SCT)?.code ?? '',
+        set: (x: R, v: string) => setCoding((x.medicationCodeableConcept ??= {}), SCT, v.trim()) } as Field]),
       { key: 'dose', label: 'Dose and timing', kind: 'text', path: 'MedicationStatement.dosage', wide: true,
         get: (x) => x.dosage?.[0]?.text ?? '',
         set: (x, v) => { if (v.trim()) { (x.dosage ??= [{}])[0].text = v.trim(); } else if (x.dosage?.[0]) { delete x.dosage[0].text; } } },
@@ -200,6 +218,11 @@ export function fieldsFor(r: R): Field[] {
     const fs: Field[] = [
       { key: 'name', label: 'Condition', kind: 'text', path: 'Condition.code', wide: true,
         get: (x) => x.code?.text ?? x.code?.coding?.[0]?.display ?? '', set: (x, v) => { (x.code ??= {}).text = v.trim(); } },
+      { key: 'snomed', label: 'SNOMED CT code', kind: 'text', path: 'Condition.code.coding',
+        lookup: { kinds: ['condition', 'procedure', 'snomed'], system: SCT, concept: (x) => (x.code ??= {}) },
+        help: `${r.code?.coding?.find((c: R) => c.system === SCT)?.display ? `${r.code.coding.find((c: R) => c.system === SCT).display}. ` : ''}Optional: the condition's SNOMED CT-AU code, such as 195967001 for asthma. Leave empty for none.`,
+        get: (x) => x.code?.coding?.find((c: R) => c.system === SCT)?.code ?? '',
+        set: (x, v) => setCoding((x.code ??= {}), SCT, v.trim()) },
       { key: 'clinical', label: 'Status', kind: 'select', path: 'Condition.clinicalStatus',
         options: [['', 'Not recorded'], ['active', 'Current'], ['recurrence', 'Recurring'], ['relapse', 'Relapsed'], ['remission', 'In remission'], ['inactive', 'Inactive'], ['resolved', 'Resolved']],
         get: (x) => x.clinicalStatus?.coding?.[0]?.code ?? '',
@@ -228,6 +251,7 @@ export function fieldsFor(r: R): Field[] {
         help: 'What it is to, such as Penicillin, Peanuts, Lactose or Cat dander',
         get: (x) => x.code?.text ?? x.code?.coding?.[0]?.display ?? '', set: (x, v) => { (x.code ??= {}).text = v.trim(); } },
       { key: 'snomed', label: 'SNOMED CT code', kind: 'text', path: 'AllergyIntolerance.code.coding',
+        lookup: { kinds: ['substance', 'medicine', 'snomed'], system: SCT, concept: (x) => (x.code ??= {}) },
         help: `${sc?.display ? `${sc.display}. ` : ''}Optional: the substance's code, such as 764146007 for penicillin. Leave empty for none.`,
         get: (x) => x.code?.coding?.find((c: R) => c.system === SCT)?.code ?? '',
         set: (x, v) => {
@@ -474,8 +498,10 @@ export function Edit({ type, id, like }: { type: string; id?: string; like?: str
   const [busy, setBusy] = useState<string | null>(null);
   const [message, setMessage] = useState<{ kind: 'ok' | 'err'; text: string } | null>(null);
   const [confirmError, setConfirmError] = useState(false);
+  const [picked, setPicked] = useState<Record<string, Picked>>({});
+  const [lookupOpen, setLookupOpen] = useState<string | null>(null);
 
-  useEffect(() => { setValues(initial); setIssues(null); setReason(''); setConfirmError(false); }, [initial]);
+  useEffect(() => { setValues(initial); setIssues(null); setReason(''); setConfirmError(false); setPicked({}); setLookupOpen(null); }, [initial]);
 
   // Check the record as it stands, and keep the Data to check list in step
   useEffect(() => {
@@ -503,6 +529,13 @@ export function Edit({ type, id, like }: { type: string; id?: string; like?: str
   function build(): R {
     const next = structuredClone(original);
     for (const f of shown) if (f.set && (values[f.key] ?? '') !== (initial[f.key] ?? '')) f.set(next, values[f.key] ?? '');
+    // A code picked from the lookup carries its name, which the person checked when they picked it
+    for (const f of shown) {
+      const p = picked[f.key];
+      if (!f.lookup || !p || (values[f.key] ?? '').trim() !== p.code) continue;
+      const c = (f.lookup.concept(next).coding ?? []).find((x: R) => x.system === p.system && x.code === p.code);
+      if (c) c.display = p.display;
+    }
     return finish(next);
   }
   function finish(next: R): R {
@@ -516,8 +549,12 @@ export function Edit({ type, id, like }: { type: string; id?: string; like?: str
   async function check(next: R): Promise<boolean> {
     const local: Issue[] = shown.filter((f) => f.kind === 'date' && values[f.key] && !DATE_RE.test(values[f.key].trim()))
       .map((f) => ({ severity: 'error' as const, where: f.path, text: `${f.label}: write the date as 2024, 2024-03 or 2024-03-15` }));
-    if (values.snomed?.trim() && !SCTID_RE.test(values.snomed.trim())) local.push({ severity: 'error', where: 'AllergyIntolerance.code.coding', text: 'SNOMED CT code: write it as 6 to 18 digits, such as 764146007' });
-    if (values.loinc?.trim() && !LOINC_RE.test(values.loinc.trim())) local.push({ severity: 'error', where: 'Observation.code.coding', text: 'LOINC code: write it as numbers, a hyphen and a check digit, such as 2276-4' });
+    for (const f of shown) {
+      const v = (values[f.key] ?? '').trim();
+      if (!f.lookup || !v) continue;
+      if (f.lookup.system === SCT && !SCTID_RE.test(v)) local.push({ severity: 'error', where: f.path, text: `${f.label}: write it as 6 to 18 digits, such as 764146007` });
+      if (f.lookup.system === LOINC && !LOINC_RE.test(v)) local.push({ severity: 'error', where: f.path, text: `${f.label}: write it as numbers, a hyphen and a check digit, such as 2276-4` });
+    }
     if (local.length) { setIssues(local); return false; }
     setBusy('Checking against the AU Core profile…');
     const list = await validate(next);
@@ -581,15 +618,32 @@ export function Edit({ type, id, like }: { type: string; id?: string; like?: str
               const fi = fieldIssues(f);
               const common = { id: `f-${f.key}`, value: v, disabled: !f.set || !!busy || wrong,
                 onChange: (e: any) => setValues((s) => ({ ...s, [f.key]: e.target.value })) };
+              const pick = picked[f.key]?.code === v.trim() ? picked[f.key] : undefined;
               return (
-                <label key={f.key} className={`${f.wide ? 'wide' : ''} ${fi.some((i) => i.severity === 'error') ? 'has-error' : ''}`} htmlFor={`f-${f.key}`}>
+                <Fragment key={f.key}>
+                <label className={`${f.wide ? 'wide' : ''} ${fi.some((i) => i.severity === 'error') ? 'has-error' : ''}`} htmlFor={`f-${f.key}`}>
                   <span>{f.label}{f.set && v !== (initial[f.key] ?? '') && <em className="changed"> changed</em>}</span>
                   {f.kind === 'select' ? <select {...common}>{f.options!.map(([val, lab]) => <option key={val} value={val}>{lab}</option>)}</select>
                     : f.kind === 'area' ? <textarea {...common} rows={3} />
                     : <input type="text" {...common} placeholder={f.kind === 'date' ? '2024, 2024-03 or 2024-03-15' : undefined} />}
-                  {f.help && <small className="muted">{f.help}</small>}
+                  {pick ? <small className="ok-text">Picked: {pick.display} ({systemName(pick.system)})</small> : f.help && <small className="muted">{f.help}</small>}
                   {fi.map((i, k) => <small key={k} className={i.severity === 'error' ? 'err' : 'warn'}>{i.text}</small>)}
+                  {f.lookup && f.set && (
+                    <span><button type="button" className="btn ghost small" disabled={!!busy || wrong} aria-expanded={lookupOpen === f.key}
+                      onClick={() => setLookupOpen(lookupOpen === f.key ? null : f.key)}>{lookupOpen === f.key ? 'Close the lookup' : 'Look up a code'}</button></span>
+                  )}
                 </label>
+                {lookupOpen === f.key && f.lookup && (
+                  <div className="wide tx-inline">
+                    <CodeFinder kinds={f.lookup.kinds} q={values.name ?? ''} autoFocus
+                      onPick={(p) => {
+                        setValues((s) => ({ ...s, [f.key]: p.code, ...(!(s.name ?? '').trim() && fields.some((x) => x.key === 'name' && x.set) ? { name: p.display } : {}) }));
+                        setPicked((s) => ({ ...s, [f.key]: p }));
+                        setLookupOpen(null);
+                      }} />
+                  </div>
+                )}
+                </Fragment>
               );
             })}
             {id && (

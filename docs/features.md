@@ -111,8 +111,15 @@ Everything that needs your decision, in collapsed sections with a count: questio
 
 ![Data to check](screens/data-to-check.png)
 
+## Look up a code
+Search SNOMED CT-AU, the Australian Medicines Terminology (AMT) and LOINC by name or code: conditions, procedures, allergy causes, medicines, lab tests, or everything. Choose a result to see its full name, other names, whether it is still in use, LOINC's parts (what is measured, specimen, scale, usual units) or, for SNOMED CT, what it is a kind of and what is more specific, and copy the code. Only the words you type are sent to the terminology server.
+
+The same lookup opens from the **Look up a code** button under every code box on the edit pages (a result's or report's LOINC code, a condition's or allergy's SNOMED CT code, a medicine's AMT code). It starts with the record's name already searched, and **Use this code** fills in the box with the code and its proper name.
+
+![Look up a code](screens/look-up-a-code.png)
+
 ## Editing and history
-Any result, medicine, condition, immunisation, visit or report can be opened and edited, including its LOINC code. Every save is checked against the record's profile, asks for an optional reason, and adds a version. Earlier versions are listed beside the form and can be restored. "Mark as entered in error" hides a record without destroying it.
+Any result, medicine, condition, immunisation, visit or report can be opened and edited, including its LOINC, SNOMED CT or AMT code. Every save is checked against the record's profile, asks for an optional reason, and adds a version. Earlier versions are listed beside the form and can be restored. "Mark as entered in error" hides a record without destroying it.
 
 ## Stored files
 A PDF or photo can be attached to any record and opens inside the app. Results from one PDF all link to that one file.

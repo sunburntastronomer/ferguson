@@ -9,6 +9,7 @@ import { suggestFromPdf } from './suggest.js';
 import { readDocument, status as readerStatus, saveKey, removeKey, keyTail } from './reader.js';
 import { gather, assemble, notesFor, fileName } from './summary.js';
 import { renderPdf } from './summary-pdf.js';
+import { KINDS as TX_KINDS, search as txSearch, lookup as txLookup, TxError, TERMINOLOGY_BASE } from './terminology.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
 const FHIR_BASE = (process.env.FHIR_BASE || 'http://fhir:8080/fhir').replace(/\/$/, '');
@@ -501,6 +502,16 @@ app.post('/api/summary/check', async (req, reply) => {
   const unknownProfile = issues.some((i) => /(unknown profile|profile reference)\s+'?https?:\/\/hl7\.org(\.au\/fhir\/ps|\/fhir\/uv\/ips)\/StructureDefinition\//i.test(i.text));
   await audit(`SUMMARY\tcheck\t${issues.filter((i) => ['error', 'fatal'].includes(i.severity)).length} errors\t${req.remoteLogin || 'local'}`);
   return { profilesInstalled: !unknownProfile, issues };
+});
+
+// Terminology lookup: SNOMED CT-AU, AMT and LOINC. Only the words or code typed are sent to the terminology server.
+app.get('/api/terminology', async () => ({ server: TERMINOLOGY_BASE, kinds: Object.entries(TX_KINDS).map(([id, k]) => ({ id, label: k.label, system: k.system })) }));
+const txReply = (reply, e) => reply.code(e instanceof TxError ? e.status : 502).send({ error: e.message });
+app.get('/api/terminology/search', async (req, reply) => {
+  try { return await txSearch(String(req.query.kind ?? ''), req.query.q, req.query.count); } catch (e) { return txReply(reply, e); }
+});
+app.get('/api/terminology/lookup', async (req, reply) => {
+  try { return await txLookup(String(req.query.system ?? ''), req.query.code); } catch (e) { return txReply(reply, e); }
 });
 
 // Medical devices: which devices the loaded readings came from, how many, which measures and over what dates.

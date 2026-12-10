@@ -24,6 +24,7 @@ import { Devices } from './pages/Devices';
 import { FileView } from './pages/FileView';
 import { Summary } from './pages/Summary';
 import { Allergies } from './pages/Allergies';
+import { Codes } from './pages/Codes';
 
 const NAV: { path: string; label: string; ready: boolean }[] = [
   { path: '/', label: 'Home', ready: true },
@@ -43,6 +44,7 @@ const NAV: { path: string; label: string; ready: boolean }[] = [
   { path: '/people', label: 'Doctors and clinics', ready: true },
   { path: '/import', label: 'Documents to file', ready: true },
   { path: '/quality', label: 'Data to check', ready: true },
+  { path: '/codes', label: 'Look up a code', ready: true },
   { path: '/settings', label: 'Settings', ready: true },
   { path: '/about', label: 'About Ferguson', ready: true },
 ];
@@ -88,6 +90,7 @@ export function App() {
   else if (path === '/conditions') page = <Conditions />;
   else if (path === '/quality') page = <Quality />;
   else if (path === '/settings') page = <Settings />;
+  else if (path === '/codes') page = <Codes kind={params.get('kind') ?? undefined} q={params.get('q') ?? undefined} code={params.get('code') ?? undefined} />;
   else if (path === '/about') page = <AboutApp />;
   else if (path === '/observations') page = <Results key="obs" obs />;
   else if (path === '/file') page = <FileView id={params.get('id') ?? undefined} src={params.get('src') ?? undefined} title={params.get('title') ?? undefined} />;

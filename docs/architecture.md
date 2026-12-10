@@ -25,6 +25,7 @@ flowchart LR
   end
 
   anthropic(["«external»<br/>Anthropic API"])
+  tx(["«external»<br/>Terminology server<br/>CSIRO Ontoserver"])
   offsite(["«external»<br/>Off-site folder"])
 
   person -- "HTTP on the host" --> portal
@@ -37,6 +38,7 @@ flowchart LR
   fhir -- "JDBC" --> db
   portal --- folders
   portal -. "one shared document,<br/>only with an API key" .-> anthropic
+  portal -. "words typed in<br/>Look up a code" .-> tx
   backup -- "pg_dump" --> db
   backup --> backups
   portal -- "reads backup log" --> backups
@@ -57,10 +59,12 @@ flowchart LR
     inbox["«component»<br/><b>Inbox</b><br/>shared documents wait here;<br/>PDF text suggests title and date"]
     reader["«component»<br/><b>Document reader</b><br/><i>optional, monthly spending cap</i>"]
     cfg["«component»<br/><b>Settings and status</b>"]
+    term["«component»<br/><b>Terminology lookup</b><br/>SNOMED CT-AU, AMT, LOINC;<br/>answers kept a day"]
   end
 
   fhir["«component»<br/><b>HAPI FHIR server</b>"]
   anthropic(["«external»<br/>Anthropic API"])
+  tx(["«external»<br/>Terminology server"])
   config[/"config/"/]
   data[/"data/<br/>inbox, audit log"/]
   secrets[/"secrets/<br/>API key"/]
@@ -79,6 +83,8 @@ flowchart LR
   reader --> secrets
   reader -. "HTTPS" .-> anthropic
   cfg --> config
+  web -- "/api/terminology" --> term
+  term -. "HTTPS, FHIR $expand and $lookup" .-> tx
 ```
 
 All three run as Docker containers on one computer and publish their ports on `127.0.0.1` only.
@@ -95,6 +101,7 @@ All three run as Docker containers on one computer and publish their ports on `1
 - receives documents shared from a phone (`/api/inbox`), reads the PDF's own text to suggest a title, date and provider, and holds each one until the person files it;
 - optionally sends a waiting document to Claude (Anthropic's API) to be read into draft results, within a monthly spending cap. This only happens if you save an API key;
 - builds an Australian Patient Summary on request (`/api/summary/*`, in `server/summary.js`): it reads the record, picks each section's entries, and returns a FHIR document Bundle, a PDF drawn from the same content, or the FHIR server's check of the Bundle against the AU PS profiles. Summaries are not stored;
+- looks up SNOMED CT-AU, AMT and LOINC codes for the Look up a code page and the edit pages (`/api/terminology/*`, in `server/terminology.js`). It asks a FHIR terminology server (CSIRO's public Ontoserver at `tx.ontoserver.csiro.au` unless `TERMINOLOGY_BASE` says otherwise) with `ValueSet/$expand` and `CodeSystem/$lookup`, sending only the words or code typed, and keeps answers for a day;
 - serves your settings from `config/`, falling back to `config.example/`.
 
 ## How records are modelled
@@ -124,7 +131,7 @@ Do not publish the ports on a public address or put the portal behind a proxy th
 
 ## What leaves the computer
 
-- Names of tests, medicines and conditions, to public terminology servers, when codes are looked up.
+- The words or code you type into Look up a code (or the record's name, which the edit pages search for when you press Look up a code), to the terminology server. Nothing that identifies you.
 - A whole shared document, to Anthropic's API, only if you save an API key and choose to have documents read.
 - A patient summary, only where you send it yourself after downloading or sharing it.
 - Nothing else.
