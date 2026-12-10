@@ -136,3 +136,15 @@ test('valid UCUM codes, a coded patient identifier type, oximetry under the gene
   assert.ok(ox.code.coding.some((c) => c.system === 'http://loinc.org' && c.code === '2708-6'));
   for (const c of res.filter((r) => r.resourceType === 'Condition' && r.abatementDateTime)) assert.ok(c.recordedDate >= c.abatementDateTime);
 });
+
+test('every entry carries its own short narrative, and section codes use LOINC display names', async () => {
+  const { bundle } = await summary();
+  for (const e of bundle.entry) {
+    const div = e.resource.text?.div ?? '';
+    assert.ok(div.startsWith('<div xmlns="http://www.w3.org/1999/xhtml">') && div.length > 50, `${e.resource.resourceType} has a narrative`);
+  }
+  const comp = bundle.entry[0].resource;
+  const display = (code) => comp.section.find((s) => s.code.coding[0].code === code)?.code.coding[0].display;
+  assert.equal(display('11369-6'), 'History of Immunization note');
+  assert.equal(display('8716-3'), 'Vital signs note');
+});

@@ -43,7 +43,7 @@ export function build(now = Date.now()) {
   const reflux = cond('Gastro-oesophageal reflux', ['235595009', 'Gastro-oesophageal reflux disease'], '2018-11-09', gp);
   const iron = cond('Iron deficiency', ['35240004', 'Iron deficiency'], '2021-06-18', gp);
   cond('Seasonal hay fever', ['367498001', 'Seasonal allergic rhinitis'], '1995', gp);
-  cond('Broken left wrist', ['263204007', 'Fracture of wrist'], '2012-07-03', gp, 'resolved', { abatementDateTime: '2012-09-20' });
+  cond('Broken left wrist', ['263199001', 'Fracture of distal end of radius'], '2012-07-03', gp, 'resolved', { abatementDateTime: '2012-09-20' });
 
   // ---- medicines ----
   // Current medicines carry their AMT (SNOMED CT-AU) medicinal product unit of use code, checked on the CSIRO Ontoserver
@@ -132,7 +132,7 @@ export function build(now = Date.now()) {
 
   // ---- imaging and other written reports ----
   const report = (title, ago, by, conclusion, body) => add({ resourceType: 'DiagnosticReport', status: 'final', category: [{ coding: [{ system: 'http://terminology.hl7.org/CodeSystem/v2-0074', code: 'RAD' }] }],
-    code: { text: title }, subject, effectiveDateTime: day(ago), performer: [ref(by, by.name)], conclusion,
+    code: { text: title }, subject, effectiveDateTime: day(ago), issued: `${day(ago - 1)}T09:00:00+10:00`, performer: [ref(by, by.name)], conclusion,
     presentedForm: [{ contentType: 'text/markdown; charset=utf-8', title, data: Buffer.from(`# ${title}\n\n*Made-up report for the Ferguson demo.*\n\n${body}\n\n**Conclusion:** ${conclusion}`).toString('base64') }] });
   report('CT chest', 420, rad, 'No acute abnormality. A 3 mm nodule in the right lower lobe, unchanged from the earlier scan.', '**Technique:** Non-contrast CT of the chest.\n\n**Findings:** The lungs are clear apart from a 3 mm nodule in the right lower lobe, stable over 12 months. No pleural effusion. Heart size is normal.');
   report('Ultrasound abdomen', 900, rad, 'Mild fatty change in the liver. Otherwise normal.', '**Findings:** The liver is mildly bright in keeping with fatty change. Gallbladder, pancreas, spleen and both kidneys appear normal.');
