@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from '../demo/seed.mjs';
-import { gather, assemble, notesFor, fileName, SECTIONS } from './summary.js';
+import { gather, assemble, notesFor, fileName, SECTIONS, vitalName } from './summary.js';
 import { renderPdf, plain } from './summary-pdf.js';
 
 const NOW = Date.UTC(2026, 11, 10, 1, 0, 0);
@@ -20,6 +20,8 @@ function demoReader(resources) {
       if (params['category:not']) list = list.filter((r) => !inCat(r, params['category:not']));
       if (params['_tag:not']) list = list.filter((r) => !params['_tag:not'].split(',').some((x) => hit(r.meta?.tag, token(x))));
       if (params.date) list = list.filter((r) => when(r).slice(0, 10) >= params.date.slice(2));
+      if (params.code) list = list.filter((r) => hit(r.code?.coding, token(params.code)));
+      if (params._sort) list = [...list].sort((a, b) => when(a).localeCompare(when(b)) * (params._sort.startsWith('-') ? -1 : 1));
       if (params._count === '1') list = list.slice(0, 1);
       return structuredClone(list);
     },
@@ -170,4 +172,40 @@ test('genomic phenotypes are coded, interpretation holds codes only, and home-de
   const ox = res.find((r) => r.resourceType === 'Observation' && r.code?.coding?.some((c) => c.code === '59408-5'));
   assert.equal(ox.performer[0].reference, patient);
   assert.ok((ox.component ?? []).every((c) => c.code?.coding?.length));
+});
+
+test('CPAP nights make a Medical devices entry, with its Device, for the sleep apnoea', async () => {
+  const { bundle, view } = await summary();
+  const comp = bundle.entry[0].resource;
+  const sec = comp.section.find((s) => s.code.coding[0].code === '46264-8');
+  assert.ok(sec, 'a Medical devices section');
+  assert.equal(sec.code.coding[0].display, 'History of medical device use');
+  const dus = bundle.entry.find((e) => e.fullUrl === sec.entry[0].reference).resource;
+  assert.equal(dus.resourceType, 'DeviceUseStatement');
+  assert.deepEqual(dus.meta.profile, ['http://hl7.org/fhir/uv/ips/StructureDefinition/DeviceUseStatement-uv-ips']);
+  assert.equal(dus.status, 'active');
+  assert.match(dus.timingPeriod.start, /^[0-9]{4}-[0-9]{2}-[0-9]{2}/);
+  const dev = bundle.entry.find((e) => e.fullUrl === dus.device.reference)?.resource;
+  assert.equal(dev?.resourceType, 'Device');
+  assert.equal(dev.type.coding[0].code, '702172008');
+  const reason = bundle.entry.find((e) => e.fullUrl === dus.reasonReference?.[0]?.reference)?.resource;
+  assert.equal(reason?.code.coding[0].code, '78275009');
+  assert.match(dus.note[0].text, /Settings: /);
+  const rows = view.sections.find((s) => s.key === 'devices').blocks[0].rows;
+  assert.equal(rows.length, 1);
+});
+
+test('vital sign names keep the record’s own words, and AU extension SNOMED codes name the AU edition', async () => {
+  const L = 'http://loinc.org';
+  assert.equal(vitalName({ code: { coding: [{ system: L, code: '9279-1' }], text: 'Breathing rate during sleep, daily average' } }), 'Breathing rate during sleep, daily average');
+  assert.equal(vitalName({ code: { coding: [{ system: L, code: '59408-5' }], text: 'Blood oxygen, daily average' } }), 'Blood oxygen, daily average (oxygen saturation)');
+  assert.equal(vitalName({ code: { coding: [{ system: L, code: '8867-4' }], text: 'Heart rate' } }), 'Heart rate');
+  const { bundle } = await summary();
+  const sct = [];
+  const walk = (x) => { if (Array.isArray(x)) x.forEach(walk); else if (x && typeof x === 'object') { if (x.system === 'http://snomed.info/sct' && x.code) sct.push(x); Object.values(x).forEach(walk); } };
+  walk(bundle.entry.map((e) => e.resource));
+  const isAu = (c) => /1000036[0-9]{3}$/.test(c.code);
+  assert.ok(sct.filter(isAu).length >= 4);
+  for (const c of sct.filter(isAu)) assert.equal(c.version, 'http://snomed.info/sct/32506021000036107');
+  for (const c of sct.filter((x) => !isAu(x))) assert.equal(c.version, undefined);
 });
