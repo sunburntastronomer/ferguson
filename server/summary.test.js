@@ -148,3 +148,26 @@ test('every entry carries its own short narrative, and section codes use LOINC d
   assert.equal(display('11369-6'), 'History of Immunization note');
   assert.equal(display('8716-3'), 'Vital signs note');
 });
+
+test('genomic phenotypes are coded, interpretation holds codes only, and home-device vitals are self-measured with coded parts only', async () => {
+  const resources = build(NOW);
+  // An older record that still keeps its phenotype as interpretation text
+  const old = resources.find((r) => r.resourceType === 'Observation' && r.code?.text === 'CYP2C9');
+  old.interpretation = [{ text: 'Normal Metabolizer' }];
+  const { bundle, view } = await summary(resources);
+  const res = bundle.entry.map((e) => e.resource);
+  const gx = res.filter((r) => (r.category ?? []).some((c) => (c.coding ?? []).some((x) => x.code === 'GE')));
+  assert.ok(gx.length >= 7);
+  for (const o of gx) assert.ok((o.interpretation ?? []).every((i) => i.coding?.length), 'no text-only interpretation');
+  const cyp2c9 = gx.find((o) => o.code.text === 'CYP2C9');
+  assert.ok(cyp2c9.note.some((n) => n.text === 'Interpretation: Normal Metabolizer'), 'old interpretation text kept as a note');
+  const phen = gx.find((o) => o.code.text === 'CYP2C19').component.find((c) => c.code.text === 'Phenotype').valueCodeableConcept;
+  assert.deepEqual(phen.coding[0], { system: 'http://loinc.org', code: 'LA25390-8', display: 'Rapid metabolizer' });
+  const results = view.sections.find((s) => s.key === 'results').blocks;
+  assert.ok(results.find((b) => b.caption === 'Genomic results').rows.some((r) => r[0] === 'CYP2C19' && r[2] === 'Rapid Metabolizer'));
+  assert.ok(results.find((b) => b.caption.startsWith('Prescribing guidance')).rows.some((r) => r[0] === 'Simvastatin' && r[2] === 'Consider alternatives'));
+  const patient = bundle.entry.find((e) => e.resource.resourceType === 'Patient').fullUrl;
+  const ox = res.find((r) => r.resourceType === 'Observation' && r.code?.coding?.some((c) => c.code === '59408-5'));
+  assert.equal(ox.performer[0].reference, patient);
+  assert.ok((ox.component ?? []).every((c) => c.code?.coding?.length));
+});

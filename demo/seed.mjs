@@ -172,13 +172,17 @@ export function build(now = Date.now()) {
   add({ resourceType: 'ServiceRequest', status: 'active', intent: 'order', code: { text: 'Referral: follow-up CT chest in 12 months' }, subject, authoredOn: day(35), requester: who(gp), performer: [ref(rad, rad.name)] });
 
   // ---- a pharmacogenomic report ----
+  // Phenotypes carry their LOINC answer code; CYP genes also have a gene-specific phenotype code
+  const PHENOTYPE = { 'Rapid Metabolizer': 'LA25390-8', 'Normal Metabolizer': 'LA25391-6', 'Intermediate Metabolizer': 'LA10317-8', 'Decreased Function': 'LA25395-7' };
+  const PHEN_CODE = { CYP2C19: ['79714-2', 'CYP2C19 gene product metabolic activity interpretation in Blood or Tissue Qualitative'], CYP2C9: ['79716-7', 'CYP2C9 gene product metabolic activity interpretation in Blood or Tissue Qualitative'], CYP2D6: ['79715-9', 'CYP2D6 gene product metabolic activity interpretation in Blood or Tissue Qualitative'] };
   const geneObs = (gene, hgnc, full, genotype, phenotype) => add({ resourceType: 'Observation', status: 'final', identifier: [{ system: GX, value: `demo gene ${gene}` }],
     category: [{ coding: [{ system: CAT, code: 'laboratory' }] }, GE], code: { coding: [{ system: LOINC, code: '84413-4', display: 'Genotype display name' }, { system: GX, code: 'gene-result', display: 'Gene result' }], text: gene },
-    subject, effectiveDateTime: day(300), issued: `${day(286)}T09:00:00+10:00`, performer: [ref(lab, lab.name)], valueCodeableConcept: { text: genotype }, interpretation: [{ text: phenotype }],
+    subject, effectiveDateTime: day(300), issued: `${day(286)}T09:00:00+10:00`, performer: [ref(lab, lab.name)], valueCodeableConcept: { text: genotype },
     method: { text: 'Targeted genotyping panel' }, specimen: { display: 'EDTA blood' },
     component: [
       { code: { coding: [{ system: LOINC, code: '48018-6', display: 'Gene studied [ID]' }] }, valueCodeableConcept: { coding: [{ system: 'http://www.genenames.org/geneId', code: hgnc, display: gene }], text: `${gene} (${full})` } },
-      { code: { coding: [{ system: GX, code: 'phenotype' }], text: 'Phenotype' }, valueCodeableConcept: { text: phenotype } },
+      { code: { coding: [...(PHEN_CODE[gene] ? [{ system: LOINC, code: PHEN_CODE[gene][0], display: PHEN_CODE[gene][1] }] : []), { system: GX, code: 'phenotype' }], text: 'Phenotype' },
+        valueCodeableConcept: { coding: [{ system: LOINC, code: PHENOTYPE[phenotype], display: phenotype.charAt(0) + phenotype.slice(1).toLowerCase() }], text: phenotype } },
       { code: { coding: [{ system: GX, code: 'tested' }], text: 'Alleles or variant tested' }, valueString: '*1, *2, *3, *17 (made-up list)' },
     ] });
   const g19 = geneObs('CYP2C19', 'HGNC:2621', 'cytochrome P450 family 2 subfamily C member 19', '*1/*17', 'Rapid Metabolizer');
@@ -187,9 +191,9 @@ export function build(now = Date.now()) {
   const gSl = geneObs('SLCO1B1', 'HGNC:10959', 'solute carrier organic anion transporter family member 1B1', '*1/*5', 'Decreased Function');
   const guide = (drug, cls, headline, genes, text) => add({ resourceType: 'Observation', status: 'final', identifier: [{ system: GX, value: `demo medicine ${drug}` }], category: [{ coding: [{ system: CAT, code: 'laboratory' }] }, GE],
     code: { coding: [{ system: GX, code: 'medicine-guidance', display: 'Pharmacogenomic prescribing guidance' }], text: `Prescribing guidance: ${drug}` }, subject, effectiveDateTime: day(300), performer: [ref(lab, lab.name)],
-    valueString: headline, interpretation: [{ text: cls }], derivedFrom: genes.map((g) => ref(g, `${g.code.text} ${g.valueCodeableConcept.text}: ${g.interpretation[0].text}`)),
+    valueString: headline, derivedFrom: genes.map((g) => ref(g, `${g.code.text} ${g.valueCodeableConcept.text}: ${g.component[1].valueCodeableConcept.text}`)),
     note: [{ text }, { text: 'Made-up guidance for the Ferguson demo. Not clinical advice.' }],
-    component: [{ code: { coding: [{ system: LOINC, code: '51963-7', display: 'Medication assessed [ID]' }] }, valueCodeableConcept: { text: drug } }, { code: { coding: [{ system: LOINC, code: '93044-6', display: 'Level of evidence' }] }, valueCodeableConcept: { text: 'ACTIONABLE' } }] });
+    component: [{ code: { coding: [{ system: GX, code: 'action' }], text: 'Recommended action' }, valueCodeableConcept: { text: cls } }, { code: { coding: [{ system: LOINC, code: '51963-7', display: 'Medication assessed [ID]' }] }, valueCodeableConcept: { text: drug } }, { code: { coding: [{ system: LOINC, code: '93044-6', display: 'Level of evidence' }] }, valueCodeableConcept: { text: 'ACTIONABLE' } }] });
   const guides = [
     guide('Omeprazole', 'Use with caution', 'Possible Reduced Response to Omeprazole', [g19], 'This genotype is associated with faster clearance of omeprazole, which may reduce its effect at standard doses. If the response is not adequate, the prescriber may consider a higher dose.'),
     guide('Simvastatin', 'Consider alternatives', 'Increased Simvastatin Exposure', [gSl], 'This genotype is associated with higher simvastatin levels and a higher risk of muscle side effects. The prescriber may consider a lower dose or a different statin.'),

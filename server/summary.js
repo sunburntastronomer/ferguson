@@ -73,6 +73,12 @@ const medName = (s) => s.medicationCodeableConcept?.text || s.medicationReferenc
 const refText = (refs) => (refs ?? []).map((r) => r.display).filter(Boolean).join(', ');
 const notes = (r) => (r.note ?? []).map((n) => n.text).filter(Boolean).join(' ');
 const isDevice = (o) => !!o.meta?.tag?.some((t) => t.system === 'urn:x-health-portal:source');
+const isGenomic = (o) => (o.category ?? []).some((c) => has(c.coding, 'http://terminology.hl7.org/CodeSystem/v2-0074', 'GE'));
+// A genomic result's parts, found by Ferguson's own component codes (urn:x-health-portal:genomics)
+const gxPart = (o, code) => o.component?.find((c) => has(c.code?.coding, GX, code));
+/** What a gene result means (its phenotype), and what a prescribing-guidance result asks the prescriber to do. Older records kept both in interpretation. */
+export const phenotypeOf = (o) => textOf(gxPart(o, 'phenotype')?.valueCodeableConcept) || (o.interpretation ?? []).map(textOf).join(', ');
+export const actionOf = (o) => textOf(gxPart(o, 'action')?.valueCodeableConcept) || (o.interpretation ?? []).map(textOf).join(', ');
 const resultOk = (o) => ['final', 'amended', 'corrected'].includes(o.status) && !isDraft(o);
 function monthsBefore(now, months) {
   const d = new Date(now);
@@ -296,9 +302,9 @@ function sectionBlocks(key, list, g) {
       if (g.labLatest.length) out.push(block(`Latest result of each test since ${fmtDate(g.resultsFrom)}`, ['Test', 'Result', 'Range', 'Flag', 'Date'],
         g.labLatest.map((o) => [textOf(o.code), valueOf(o), rangeOf(o), flagOf(o), fmtDate(obsDate(o))])));
       if (g.genes.length) out.push(block('Genomic results', ['Gene', 'Result', 'Meaning', 'Date'],
-        g.genes.map((o) => [textOf(o.code), valueOf(o), (o.interpretation ?? []).map(textOf).join(', '), fmtDate(obsDate(o))])));
+        g.genes.map((o) => [textOf(o.code), valueOf(o), phenotypeOf(o), fmtDate(obsDate(o))])));
       if (g.guidance.length) out.push(block('Prescribing guidance from genomic results', ['Medicine', 'Guidance', 'Action'],
-        g.guidance.map((o) => [o.component?.map((c) => textOf(c.valueCodeableConcept)).find(Boolean) ?? textOf(o.code), valueOf(o), (o.interpretation ?? []).map(textOf).join(', ')])));
+        g.guidance.map((o) => [textOf(o.component?.find((c) => has(c.code?.coding, LOINC, '51963-7'))?.valueCodeableConcept) || textOf(o.code), valueOf(o), actionOf(o)])));
       if (g.written.length) out.push(block(`Imaging and other reports since ${fmtDate(g.resultsFrom)}`, ['Report', 'Date', 'Conclusion'],
         g.written.map((r) => [textOf(r.code), fmtDate(reportDate(r)), r.conclusion ?? ''])));
       return out;
@@ -401,11 +407,27 @@ export function assemble(g, { now = Date.now(), uuid, software = 'Ferguson', tim
     const id = ids.get(`${r.resourceType}/${r.id}`);
     const c = relink(clean(r, profileFor(r)), fullUrlOf);
     c.id = id;
-    c.text = entryText(c);
-    // Pulse oximetry (59408-5) is a kind of oxygen saturation (2708-6); the vital signs profile looks for the general code
-    if (g.sections.vitals.includes(r) && has(c.code?.coding, LOINC, '59408-5') && !has(c.code?.coding, LOINC, '2708-6')) {
-      c.code.coding.unshift({ system: LOINC, code: '2708-6', display: 'Oxygen saturation in Arterial blood' });
+    if (g.sections.vitals.includes(r)) {
+      // Pulse oximetry (59408-5) is a kind of oxygen saturation (2708-6); the vital signs profile looks for the general code
+      if (has(c.code?.coding, LOINC, '59408-5') && !has(c.code?.coding, LOINC, '2708-6')) {
+        c.code.coding.unshift({ system: LOINC, code: '2708-6', display: 'Oxygen saturation in Arterial blood' });
+      }
+      // A home device's extra figures (lowest reading and the like) have no standard code: they stay in Ferguson, not the summary
+      if (c.component) { c.component = c.component.filter((x) => x.code?.coding?.length); if (!c.component.length) delete c.component; }
+      // A reading from the person's own watch, scale or monitor was measured by the person
+      const self = fullUrlOf.get(`Patient/${g.patient.id}`);
+      if (isDevice(r) && !c.performer?.length && self) c.performer = [{ reference: self, display: nameOf(g.patient) }];
     }
+    if (isGenomic(r)) {
+      // Interpretation takes coded values only; words alone (such as an old "Rapid Metabolizer") move to a note so nothing is lost
+      const words = (c.interpretation ?? []).filter((i) => !i.coding?.length).map(textOf).filter(Boolean);
+      if (words.length) {
+        c.interpretation = c.interpretation.filter((i) => i.coding?.length);
+        if (!c.interpretation.length) delete c.interpretation;
+        c.note = [...(c.note ?? []), ...words.map((t) => ({ text: `Interpretation: ${t}` }))];
+      }
+    }
+    c.text = entryText(c);
     return { fullUrl: `urn:uuid:${id}`, resource: c };
   };
 
