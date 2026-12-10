@@ -38,9 +38,34 @@ const ORDER_URL = 'urn:x-health-portal:display-order';
 const DEVICE_TAGS = 'urn:x-health-portal:source|apple-health,urn:x-health-portal:source|sleephq';
 const FERGUSON_ID = 'urn:x-ferguson:patient';
 
-/** How far back results and measurements go. */
-export const RESULTS_MONTHS = 24;
-export const VITALS_MONTHS = 12;
+/**
+ * What goes in, following how clinical systems prune a patient summary (HL7 IPS design conventions; issue #14):
+ * by status first, then rolling time windows for results and other episodic records, then leaving out routine
+ * and short-lived entries. Anything left out by these rules is listed on the page, where the person can tick it
+ * back in, and anything put in can be unticked. site.json's "summary" object can change any of these numbers.
+ */
+export const RULES = {
+  resultsMonths: 12,          // the latest result of each test, if it is this recent
+  reportsMonths: 12,          // imaging and other written reports
+  vitalsMonths: 12,           // the latest vital sign of each kind
+  stoppedMedicineMonths: 6,   // medicines stopped this recently still go in: they can still interact
+  routineProcedureMonths: 12, // routine procedures (a blood test, a dressing) older than this are left out
+  shortIllnessDays: 90,       // a past problem that lasted no longer than this ...
+  pastIllnessYears: 5,        // ... and ended longer ago than this is left out
+};
+/** Older results and reports than the windows above are read too, so they can be offered on the page. */
+const LOOKBACK_MONTHS = 24;
+export function rulesFrom(site) {
+  const out = { ...RULES };
+  for (const [k, v] of Object.entries(site ?? {})) if (k in RULES && Number.isFinite(Number(v)) && Number(v) >= 0) out[k] = Number(v);
+  return out;
+}
+
+// Procedures that are routine: left out once they are older than routineProcedureMonths. Matched on the words the record and
+// its codes use, so no list of codes has to be kept right.
+const ROUTINE_WORDS = /\b(blood (test|collection|draw)|venepuncture|venipuncture|phlebotomy|urine (test|sample)|dressing|wound care|vaccination|immuni[sz]ation|consultation|check[- ]?up|follow[- ]?up|ecg|electrocardiogram|swab)\b/i;
+const isRoutine = (p) => [p.code?.text, ...(p.code?.coding ?? []).map((c) => c.display)].some((t) => t && ROUTINE_WORDS.test(t));
+const isFlu = (i) => /influenza|\bflu\b/i.test(textOf(i.vaccineCode)) || (i.vaccineCode?.coding ?? []).some((c) => /influenza/i.test(c.display ?? ''));
 
 // Vital signs that belong in the summary, by LOINC code, in the order shown
 const VITALS = [
@@ -141,13 +166,44 @@ const testKey = (o) => o.code?.coding?.find((c) => c.system === LOINC)?.code ?? 
 
 // ---------- gathering ----------
 
+const refOf = (r) => `${r.resourceType}/${r.id}`;
+const daysBetween = (a, b) => (Date.parse(b) - Date.parse(a)) / 86400000;
+const fullDate = (d) => typeof d === 'string' && /^\d{4}-\d{2}-\d{2}/.test(d);
+const medEnd = (s) => s.effectivePeriod?.end ?? (['completed', 'stopped'].includes(s.status) ? s.effectiveDateTime : undefined);
+const procDate = (p) => p.performedDateTime ?? p.performedPeriod?.start ?? '';
+/** What the page calls an entry on the list of what goes in. */
+function labelOf(r) {
+  if (r.resourceType === 'MedicationStatement') return medName(r);
+  if (r.resourceType === 'DeviceUseStatement') return r.device?.display || 'Device';
+  if (r.resourceType === 'CarePlan') return r.title || r.description || 'Care plan';
+  return textOf(r.code ?? r.vaccineCode) || r.resourceType;
+}
+function whenOf(r) {
+  switch (r.resourceType) {
+    case 'Condition': return [r.onsetDateTime ?? r.onsetPeriod?.start, r.abatementDateTime ?? r.abatementPeriod?.end].filter(Boolean).map(fmtDate).join(' to ');
+    case 'MedicationStatement': return medEnd(r) ? `stopped ${fmtDate(medEnd(r))}` : (r.effectivePeriod?.start || r.effectiveDateTime ? `since ${fmtDate(r.effectivePeriod?.start ?? r.effectiveDateTime)}` : '');
+    case 'Observation': return fmtDate(obsDate(r));
+    case 'DiagnosticReport': return fmtDate(reportDate(r));
+    case 'Immunization': return fmtDate(r.occurrenceDateTime) || r.occurrenceString || '';
+    case 'Procedure': return fmtDate(procDate(r)) || r.performedString || '';
+    case 'AllergyIntolerance': return fmtDate(r.recordedDate ?? r.onsetDateTime);
+    case 'DeviceUseStatement': return fmtDate(r.timingPeriod?.start ?? r.timingDateTime ?? r.recordedOn);
+    default: return '';
+  }
+}
+
 /**
  * Read the record and pick each section's entries.
  * @param {{ search: (type: string, params?: Record<string,string>) => Promise<any[]>, read: (type: string, id: string) => Promise<any|null> }} fhir
- * @param {{ now?: number }} [opts]
+ * @param {{ now?: number, cpapDevice?: string, rules?: Partial<typeof RULES>, choices?: { include?: string[], exclude?: string[] } }} [opts]
+ *   choices: the person's own picks, by "Type/id": include puts in an entry the rules left out, exclude takes out one they put in
  */
-export async function gather(fhir, { now = Date.now(), cpapDevice } = {}) {
-  const resultsFrom = monthsBefore(now, RESULTS_MONTHS), vitalsFrom = monthsBefore(now, VITALS_MONTHS);
+export async function gather(fhir, { now = Date.now(), cpapDevice, rules: given, choices = {} } = {}) {
+  const rules = { ...RULES, ...given };
+  const resultsFrom = monthsBefore(now, rules.resultsMonths), reportsFrom = monthsBefore(now, rules.reportsMonths), vitalsFrom = monthsBefore(now, rules.vitalsMonths);
+  const lookFrom = monthsBefore(now, Math.max(LOOKBACK_MONTHS, rules.resultsMonths, rules.reportsMonths));
+  const stoppedFrom = monthsBefore(now, rules.stoppedMedicineMonths), routineFrom = monthsBefore(now, rules.routineProcedureMonths);
+  const pastFrom = monthsBefore(now, rules.pastIllnessYears * 12);
   const [patients, conditions, allergies, statements, immunizations, procedures, plans, labs, genomic, reports, vitals, deviceUses, cpapFirst, cpapLast] = await Promise.all([
     fhir.search('Patient', { _count: '1' }),
     fhir.search('Condition'),
@@ -156,9 +212,9 @@ export async function gather(fhir, { now = Date.now(), cpapDevice } = {}) {
     fhir.search('Immunization'),
     fhir.search('Procedure'),
     fhir.search('CarePlan'),
-    fhir.search('Observation', { category: 'laboratory', 'category:not': GE, '_tag:not': DEVICE_TAGS, date: `ge${resultsFrom}` }),
+    fhir.search('Observation', { category: 'laboratory', 'category:not': GE, '_tag:not': DEVICE_TAGS, date: `ge${lookFrom}` }),
     fhir.search('Observation', { category: GE }),
-    fhir.search('DiagnosticReport', { date: `ge${resultsFrom}` }),
+    fhir.search('DiagnosticReport', { date: `ge${lookFrom}` }),
     fhir.search('Observation', { category: 'vital-signs', date: `ge${vitalsFrom}` }),
     fhir.search('DeviceUseStatement'),
     fhir.search('Observation', { code: CPAP, _sort: 'date', _count: '1' }),
@@ -168,29 +224,53 @@ export async function gather(fhir, { now = Date.now(), cpapDevice } = {}) {
   if (!patient) throw new Error('There is no patient record yet, so there is nothing to summarise.');
   const left = { drafts: 0, noStatus: 0 };
   const keep = (r) => { if (isDraft(r)) { left.drafts++; return false; } return true; };
+  // Each section's candidates, as [resource, why left out]; why is empty for an entry the rules put in
+  const cand = {};
 
   const liveConditions = conditions.filter((c) => !verifiedWrong(c) && keep(c));
-  const problems = liveConditions.filter((c) => ['active', 'recurrence', 'relapse', undefined].includes(clinical(c)))
-    .sort(byDateDesc((c) => c.onsetDateTime ?? c.onsetPeriod?.start ?? c.recordedDate ?? ''));
-  left.noStatus = problems.filter((c) => !clinical(c)).length;
-  const past = liveConditions.filter((c) => ['inactive', 'remission', 'resolved'].includes(clinical(c)))
-    .sort(byDateDesc((c) => c.abatementDateTime ?? c.onsetDateTime ?? c.recordedDate ?? ''));
+  cand.problems = liveConditions.filter((c) => ['active', 'recurrence', 'relapse', undefined].includes(clinical(c)))
+    .sort(byDateDesc((c) => c.onsetDateTime ?? c.onsetPeriod?.start ?? c.recordedDate ?? '')).map((c) => [c, '']);
+  // Past problems: a short illness that ended long ago (a broken wrist, a chest infection) is history that no longer helps
+  cand.past = liveConditions.filter((c) => ['inactive', 'remission', 'resolved'].includes(clinical(c)))
+    .sort(byDateDesc((c) => c.abatementDateTime ?? c.onsetDateTime ?? c.recordedDate ?? ''))
+    .map((c) => {
+      const from = c.onsetDateTime ?? c.onsetPeriod?.start, to = c.abatementDateTime ?? c.abatementPeriod?.end;
+      const short = fullDate(from) && fullDate(to) && daysBetween(from, to) <= rules.shortIllnessDays && to.slice(0, 10) < pastFrom;
+      return [c, short ? `A short illness that ended more than ${rules.pastIllnessYears} years ago` : ''];
+    });
+  cand.allergies = allergies.filter((a) => !verifiedWrong(a) && keep(a))
+    .map((a) => [a, ['inactive', 'resolved'].includes(clinical(a)) ? 'No longer active' : '']);
+  // Medicines: what is taken now, and what was stopped recently enough to still matter
+  cand.medications = statements.filter((s) => !['entered-in-error', 'not-taken'].includes(s.status) && keep(s))
+    .map((s) => {
+      if (['active', 'on-hold', 'intended'].includes(s.status)) return [s, ''];
+      const end = medEnd(s);
+      if (['completed', 'stopped'].includes(s.status)) {
+        if (!end) return [s, 'Stopped, with no date recorded'];
+        return [s, end.slice(0, 10) >= stoppedFrom ? '' : `Stopped more than ${rules.stoppedMedicineMonths} months ago`];
+      }
+      return [s, 'Not known whether still taken'];
+    })
+    .sort(([a], [b]) => (medEnd(a) ? 1 : 0) - (medEnd(b) ? 1 : 0) || orderOf(a) - orderOf(b) || String(medEnd(b) ?? '').localeCompare(String(medEnd(a) ?? '')) || medName(a).localeCompare(medName(b)));
+  // Immunisations: every dose once; for the yearly flu vaccine only the latest dose
+  const doses = new Set();
+  let flu = false;
+  cand.immunizations = immunizations.filter((i) => i.status === 'completed' && keep(i)).sort(byDateDesc((i) => i.occurrenceDateTime ?? i.occurrenceString ?? ''))
+    .map((i) => {
+      const k = `${codeOf(i.vaccineCode) ?? textOf(i.vaccineCode).toLowerCase()}|${(i.occurrenceDateTime ?? i.occurrenceString ?? '').slice(0, 10)}`;
+      if (doses.has(k)) return [i, 'The same dose is recorded twice'];
+      doses.add(k);
+      if (isFlu(i)) { if (flu) return [i, 'An earlier flu vaccine: only the latest is included']; flu = true; }
+      return [i, ''];
+    });
+  cand.procedures = procedures.filter((p) => !['entered-in-error', 'not-done'].includes(p.status) && keep(p))
+    .sort(byDateDesc((p) => procDate(p) || p.performedString || ''))
+    .map((p) => [p, isRoutine(p) && !(procDate(p).slice(0, 10) >= routineFrom) ? `A routine procedure more than ${rules.routineProcedureMonths} months ago` : '']);
+  cand.plans = plans.filter((p) => p.status === 'active' && keep(p)).map((p) => [p, '']);
+  cand.devices = deviceUses.filter((d) => !['entered-in-error', 'not-done'].includes(d.status) && keep(d))
+    .map((d) => [d, ['completed', 'stopped'].includes(d.status) ? 'No longer in use' : '']);
 
-  const sections = {
-    problems,
-    allergies: allergies.filter((a) => !verifiedWrong(a) && !['inactive', 'resolved'].includes(clinical(a)) && keep(a)),
-    medications: statements.filter((s) => s.status === 'active' && keep(s)).sort((a, b) => orderOf(a) - orderOf(b) || medName(a).localeCompare(medName(b))),
-    immunizations: immunizations.filter((i) => i.status === 'completed' && keep(i)).sort(byDateDesc((i) => i.occurrenceDateTime ?? i.occurrenceString ?? '')),
-    results: [],
-    procedures: procedures.filter((p) => !['entered-in-error', 'not-done'].includes(p.status) && keep(p))
-      .sort(byDateDesc((p) => p.performedDateTime ?? p.performedPeriod?.start ?? p.performedString ?? '')),
-    vitals: [],
-    devices: deviceUses.filter((d) => !['entered-in-error', 'not-done'].includes(d.status) && keep(d)),
-    plans: plans.filter((p) => p.status === 'active' && keep(p)),
-    past,
-  };
-
-  // Results: the latest result of each test in the period, then genomic results, then written reports
+  // Results: the latest result of each test (older ones than the window are offered), then genomic results, then written reports
   const latest = new Map();
   for (const o of labs) {
     if (!resultOk(o)) { if (isDraft(o)) left.drafts++; continue; }
@@ -198,12 +278,16 @@ export async function gather(fhir, { now = Date.now(), cpapDevice } = {}) {
     const k = testKey(o);
     if (!latest.has(k) || obsDate(o) > obsDate(latest.get(k))) latest.set(k, o);
   }
-  const labLatest = [...latest.values()].sort((a, b) => textOf(a.code).localeCompare(textOf(b.code)));
-  const genes = genomic.filter((o) => resultOk(o) && has(o.code?.coding, GX, 'gene-result')).sort((a, b) => textOf(a.code).localeCompare(textOf(b.code)));
-  const guidance = genomic.filter((o) => resultOk(o) && has(o.code?.coding, GX, 'medicine-guidance'));
-  const written = reports.filter((r) => ['final', 'amended', 'corrected'].includes(r.status) && !isDraft(r)
+  const labAll = [...latest.values()].sort((a, b) => textOf(a.code).localeCompare(textOf(b.code)));
+  const genesAll = genomic.filter((o) => resultOk(o) && has(o.code?.coding, GX, 'gene-result')).sort((a, b) => textOf(a.code).localeCompare(textOf(b.code)));
+  const guidanceAll = genomic.filter((o) => resultOk(o) && has(o.code?.coding, GX, 'medicine-guidance'));
+  const writtenAll = reports.filter((r) => ['final', 'amended', 'corrected'].includes(r.status) && !isDraft(r)
     && !(r.category ?? []).some((c) => (c.coding ?? []).some((x) => ['LAB', 'GE'].includes(x.code)))).sort(byDateDesc(reportDate));
-  sections.results = [...labLatest, ...genes, ...guidance, ...written];
+  cand.results = [
+    ...labAll.map((o) => [o, String(obsDate(o)).slice(0, 10) >= resultsFrom ? '' : `The latest result is more than ${rules.resultsMonths} months old`]),
+    ...genesAll.map((o) => [o, '']), ...guidanceAll.map((o) => [o, '']),
+    ...writtenAll.map((r) => [r, String(reportDate(r)).slice(0, 10) >= reportsFrom ? '' : `More than ${rules.reportsMonths} months old`]),
+  ];
 
   // Vital signs: the latest of each kind, preferring one taken at a visit over a home device's
   const best = new Map();
@@ -214,7 +298,7 @@ export async function gather(fhir, { now = Date.now(), cpapDevice } = {}) {
     const better = !cur || (isDevice(cur) && !isDevice(o)) || (isDevice(cur) === isDevice(o) && obsDate(o) > obsDate(cur));
     if (better) best.set(v[1], o);
   }
-  sections.vitals = VITALS.map(([, name]) => name).filter((n, i, all) => all.indexOf(n) === i).map((n) => best.get(n)).filter(Boolean);
+  cand.vitals = VITALS.map(([, name]) => name).filter((n, i, all) => all.indexOf(n) === i).map((n) => best.get(n)).filter(Boolean).map((o) => [o, '']);
 
   // CPAP: nightly machine data shows a device in use even when no one has recorded it as such; say so in the Medical devices section
   const made = [];
@@ -224,15 +308,36 @@ export async function gather(fhir, { now = Date.now(), cpapDevice } = {}) {
     const fromSite = /^your /i.test(cpapDevice ?? '') ? '' : String(cpapDevice ?? '').replace(/^(the|my)\s+/i, '').trim();
     const name = fromSite || last.device?.display || 'CPAP machine';
     const settings = last.component?.find((x) => has(x.code?.coding, 'urn:x-health-portal:measure', 'settings') || x.code?.text === 'Settings')?.valueString;
-    const osa = problems.find((c) => has(c.code?.coding, SCT, '78275009'));
+    const osa = cand.problems.map(([c]) => c).find((c) => has(c.code?.coding, SCT, '78275009'));
     const device = { resourceType: 'Device', id: 'ferguson-cpap', status: 'active', deviceName: [{ name, type: 'user-friendly-name' }],
       type: { coding: [{ system: SCT, code: '702172008', display: 'Home continuous positive airway pressure unit' }], text: 'CPAP machine' }, patient: { reference: `Patient/${patient.id}` } };
-    sections.devices.push({ resourceType: 'DeviceUseStatement', id: 'ferguson-cpap', status: 'active', subject: { reference: `Patient/${patient.id}` },
+    cand.devices.push([{ resourceType: 'DeviceUseStatement', id: 'ferguson-cpap', status: 'active', subject: { reference: `Patient/${patient.id}` },
       timingPeriod: { start: obsDate(cpapFirst[0]) }, device: { reference: 'Device/ferguson-cpap', display: name },
       ...(osa ? { reasonReference: [{ reference: `Condition/${osa.id}`, display: textOf(osa.code) }] } : {}),
-      note: [{ text: `Nights on record from ${fmtDate(obsDate(cpapFirst[0]))} to ${fmtDate(obsDate(last))}.${settings ? ` Latest settings: ${settings}.` : ''}` }] });
+      note: [{ text: `Nights on record from ${fmtDate(obsDate(cpapFirst[0]))} to ${fmtDate(obsDate(last))}.${settings ? ` Latest settings: ${settings}.` : ''}` }] }, '']);
     made.push(device);
   }
+
+  // The person's own picks win over the rules. The list of every candidate, in or out, is what the page shows.
+  const include = new Set(choices.include ?? []), exclude = new Set(choices.exclude ?? []);
+  const sections = {}, curation = [];
+  for (const key of Object.keys(SECTIONS)) {
+    sections[key] = [];
+    const items = [];
+    for (const [r, why] of cand[key] ?? []) {
+      const ref = refOf(r);
+      const yours = why ? include.has(ref) : exclude.has(ref);
+      const included = why ? yours : !yours;
+      if (included) sections[key].push(r);
+      items.push({ ref, label: labelOf(r), when: whenOf(r), included, rule: why || null, yours });
+    }
+    if (items.length && key !== 'vitals') curation.push({ key, title: SECTIONS[key][2], items });
+  }
+  left.noStatus = sections.problems.filter((c) => !clinical(c)).length;
+  const inResults = new Set(sections.results);
+  const labLatest = labAll.filter((o) => inResults.has(o)), genes = genesAll.filter((o) => inResults.has(o));
+  const guidance = guidanceAll.filter((o) => inResults.has(o)), written = writtenAll.filter((r) => inResults.has(r));
+  if (!sections.devices.some((d) => d.id === 'ferguson-cpap')) made.length = 0;
 
   // Everything those entries point at that a reader needs: who, where, which medicine, which device
   const support = new Map(made.map((r) => [`${r.resourceType}/${r.id}`, r]));
@@ -246,7 +351,7 @@ export async function gather(fhir, { now = Date.now(), cpapDevice } = {}) {
     queue = found.filter(Boolean);
     for (const r of queue) support.set(`${r.resourceType}/${r.id}`, r);
   }
-  return { patient, sections, support: [...support.values()], left, resultsFrom, vitalsFrom, genes, guidance, labLatest, written };
+  return { patient, sections, support: [...support.values()], left, rules, curation, resultsFrom, reportsFrom, vitalsFrom, genes, guidance, labLatest, written };
 }
 
 /** Every "Type/id" reference inside a resource. */
@@ -326,8 +431,15 @@ function sectionBlocks(key, list, g) {
       textOf(c.code), fmtDate(c.onsetDateTime ?? c.onsetPeriod?.start ?? c.onsetString), fmtDate(c.abatementDateTime ?? c.abatementPeriod?.end ?? c.abatementString), statusText(c)]))];
     case 'allergies': return [block('', ['Substance', 'Reaction', 'Type', 'Recorded'], list.map((a) => [
       textOf(a.code), (a.reaction ?? []).flatMap((x) => (x.manifestation ?? []).map(textOf)).join(', '), [a.type, a.criticality && `${a.criticality} criticality`].filter(Boolean).join(', '), fmtDate(a.recordedDate ?? a.onsetDateTime)]))];
-    case 'medications': return [block('', ['Medicine', 'Dose', 'Since', 'For'], list.map((s) => [
-      medName(s), [s.dosage?.[0]?.text].filter((t) => t && t !== 'undefined').join(''), fmtDate(s.effectivePeriod?.start ?? s.effectiveDateTime), refText(s.reasonReference) || (s.reasonCode ?? []).map(textOf).join(', ')]))];
+    case 'medications': {
+      const row = (s) => [medName(s), [s.dosage?.[0]?.text].filter((t) => t && t !== 'undefined').join(''), fmtDate(s.effectivePeriod?.start ?? (medEnd(s) ? '' : s.effectiveDateTime)),
+        refText(s.reasonReference) || (s.reasonCode ?? []).map(textOf).join(', ')];
+      const now = list.filter((s) => !medEnd(s)), stopped = list.filter((s) => medEnd(s));
+      const out = [];
+      if (now.length || !stopped.length) out.push(block('', ['Medicine', 'Dose', 'Since', 'For'], now.map(row)));
+      if (stopped.length) out.push(block('Stopped recently', ['Medicine', 'Dose', 'Stopped', 'For'], stopped.map((s) => { const r = row(s); r[2] = fmtDate(medEnd(s)); return r; })));
+      return out;
+    }
     case 'immunizations': return [block('', ['Vaccine', 'Date'], list.map((i) => [textOf(i.vaccineCode), fmtDate(i.occurrenceDateTime) || i.occurrenceString || '']))];
     case 'procedures': return [block('', ['Procedure', 'Date', 'Notes'], list.map((p) => [
       textOf(p.code), fmtDate(p.performedDateTime ?? p.performedPeriod?.start) || p.performedString || '', notes(p)]))];
@@ -340,13 +452,13 @@ function sectionBlocks(key, list, g) {
       d.device?.display ?? '', fmtDate(d.timingPeriod?.start ?? d.timingDateTime ?? d.recordedOn), notes(d), refText(d.reasonReference)]))];
     case 'results': {
       const out = [];
-      if (g.labLatest.length) out.push(block(`Latest result of each test since ${fmtDate(g.resultsFrom)}`, ['Test', 'Result', 'Range', 'Flag', 'Date'],
+      if (g.labLatest.length) out.push(block(g.labLatest.every((o) => String(obsDate(o)).slice(0, 10) >= g.resultsFrom) ? `Latest result of each test since ${fmtDate(g.resultsFrom)}` : 'Latest result of each test', ['Test', 'Result', 'Range', 'Flag', 'Date'],
         g.labLatest.map((o) => [textOf(o.code), valueOf(o), rangeOf(o), flagOf(o), fmtDate(obsDate(o))])));
       if (g.genes.length) out.push(block('Genomic results', ['Gene', 'Result', 'Meaning', 'Date'],
         g.genes.map((o) => [textOf(o.code), valueOf(o), phenotypeOf(o), fmtDate(obsDate(o))])));
       if (g.guidance.length) out.push(block('Prescribing guidance from genomic results', ['Medicine', 'Guidance', 'Action'],
         g.guidance.map((o) => [textOf(o.component?.find((c) => has(c.code?.coding, LOINC, '51963-7'))?.valueCodeableConcept) || textOf(o.code), valueOf(o), actionOf(o)])));
-      if (g.written.length) out.push(block(`Imaging and other reports since ${fmtDate(g.resultsFrom)}`, ['Report', 'Date', 'Conclusion'],
+      if (g.written.length) out.push(block(g.written.every((r) => String(reportDate(r)).slice(0, 10) >= g.reportsFrom) ? `Imaging and other reports since ${fmtDate(g.reportsFrom)}` : 'Imaging and other reports', ['Report', 'Date', 'Conclusion'],
         g.written.map((r) => [textOf(r.code), fmtDate(reportDate(r)), r.conclusion ?? ''])));
       return out;
     }
@@ -558,6 +670,10 @@ export function notesFor(g) {
   if (!ids.length) out.push('Your record has no IHI, Medicare or DVA number, so the summary identifies you by your Ferguson record number. A clinical system will want one of the national numbers.');
   if (!g.sections.allergies.length) out.push('No allergies are recorded, so the Allergies section says there is no information. Once you add allergies, or record that you have none, the summary will show them.');
   if (g.left.noStatus) out.push(`${g.left.noStatus} condition${g.left.noStatus === 1 ? ' has' : 's have'} no status and ${g.left.noStatus === 1 ? 'is' : 'are'} listed under Problems. Set a status on Data to check.`);
+  const items = (g.curation ?? []).flatMap((s) => s.items);
+  const byRules = items.filter((i) => i.rule && !i.yours).length, yours = items.filter((i) => i.yours).length;
+  if (byRules) out.push(`${byRules} older or routine ${byRules === 1 ? 'entry was' : 'entries were'} left out by the usual rules for a patient summary. Open "Choose what goes in" to see ${byRules === 1 ? 'it' : 'them'} and tick any you want.`);
+  if (yours) out.push(`${yours} ${yours === 1 ? 'entry follows' : 'entries follow'} your own choice rather than the usual rules.`);
   if (g.left.drafts) out.push(`${g.left.drafts} record${g.left.drafts === 1 ? ' is' : 's are'} still marked "to check" and ${g.left.drafts === 1 ? 'was' : 'were'} left out.`);
   return out;
 }

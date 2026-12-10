@@ -12,7 +12,18 @@ A summary of the record, with links into each part of it.
 <img src="screens/phone-home.png" alt="Home on a phone" width="300">
 
 ## Patient summary
-An **Australian Patient Summary**, made from the record whenever you open the page. It follows the HL7 Australia [AU Patient Summary 1.0.0](https://hl7.org.au/fhir/ps) standard: problems, allergies and medicines are always there, and immunisations, the latest result of each test from the last two years, genomic results, recent imaging reports, procedures, vital signs from the last year and past problems are added when the record has them. Records still marked "to check" are left out.
+An **Australian Patient Summary**, made from the record whenever you open the page. It follows the HL7 Australia [AU Patient Summary 1.0.0](https://hl7.org.au/fhir/ps) standard: problems, allergies and medicines are always there, and immunisations, recent results, genomic results, recent imaging reports, procedures, vital signs and past problems are added when the record has them. Records still marked "to check" are left out.
+
+A summary holds what matters now, not the whole history, so it follows the usual rules clinical systems use for one:
+
+- **By status**: current problems, allergies and medicines. Resolved problems go under Past problems; ruled-out and mistaken entries never go in.
+- **Recent medicines**: a medicine stopped in the last 6 months still goes in, under "Stopped recently", because it can still interact.
+- **Results**: the latest result of each test from the last 12 months; imaging and other reports from the last 12 months; vital signs, the latest of each kind from the last 12 months. Genomic results always go in.
+- **Immunisations**: every dose once, and only the latest flu vaccine.
+- **Procedures**: major ones however old; routine ones (a blood test, a dressing, a check-up) only from the last 12 months.
+- **Past problems**: all of them, except a short illness (90 days or less) that ended more than 5 years ago.
+
+**Choose what goes in** lists every entry the summary could hold, ticked if it is in, with the reason for anything the rules left out. Untick anything you'd rather leave out, or tick something back in, and the summary is made again. Your choices are kept for next time, until you choose "Go back to the usual rules". The numbers above can be changed in `site.json` (see [configuration](configuration.md)).
 
 - **PDF**: download it, open it, or (on a phone) share it from the share sheet.
 - **FHIR document**: the same summary as a FHIR R4 document Bundle that another clinical system can import. Show FHIR displays it on the page.
