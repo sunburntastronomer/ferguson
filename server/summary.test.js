@@ -109,3 +109,16 @@ test('the PDF draws and names the file sensibly', async () => {
   assert.equal(fileName(view, 'pdf'), '2026-12-10 Australian Patient Summary - Alex Example.pdf');
   assert.equal(plain('≥ 5 → µg'), '>= 5 -> µg');
 });
+
+test('an undated medicine says its date is unknown, and records with no AU PS profile get no empty meta', async () => {
+  const resources = build(NOW);
+  const st = resources.find((r) => r.resourceType === 'MedicationStatement' && r.status === 'active');
+  delete st.effectivePeriod;
+  resources.push({ resourceType: 'CarePlan', id: 'cp1', status: 'active', intent: 'plan', title: 'Made-up plan', subject: { reference: `Patient/${resources[0].id}` } });
+  const { bundle } = await summary(resources);
+  const ms = bundle.entry.map((e) => e.resource).filter((r) => r.resourceType === 'MedicationStatement');
+  assert.ok(ms.every((r) => r.effectivePeriod || r.effectiveDateTime || r._effectiveDateTime?.extension?.[0]?.valueCode === 'unknown'));
+  const cp = bundle.entry.map((e) => e.resource).find((r) => r.resourceType === 'CarePlan');
+  assert.ok(cp && cp.meta === undefined);
+  assert.ok(!JSON.stringify(bundle).includes('"profile":[null]'));
+});

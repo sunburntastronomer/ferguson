@@ -66,7 +66,7 @@ To share a document from an iPhone, make a Shortcut that accepts files from the 
 
 ## 8. Patient summary profiles (optional)
 
-The Patient summary page works without this. To have *Check against AU PS* check the summary against the AU Patient Summary profiles, the FHIR server needs the `hl7.fhir.au.ps` 1.0.0 package. It is listed in `deploy/hapi/application.yaml`; if your copy of that file is older, add the `au_ps` entry beside `au_core`. Then restart the FHIR server with `docker compose restart fhir`. The server downloads the package and the ones it depends on, such as the International Patient Summary, so it needs internet access and takes longer to start that time. Take a backup first.
+The Patient summary page works without this. To have *Check against AU PS* check the summary against the AU Patient Summary profiles, the FHIR server needs the `hl7.fhir.au.ps` 1.0.0 package. It is listed in `deploy/hapi/application.yaml` with the International Patient Summary package `hl7.fhir.uv.ips` 2.0.1 that it is built on. HAPI does not fetch that one by itself, and without it the check fails. If your copy of that file is older, add both the `au_ps` and `uv_ips` entries beside `au_core`. Then restart the FHIR server with `docker compose restart fhir`. It downloads the packages, so it needs internet access and takes a little longer to start that time. Take a backup first.
 
 ## 9. Updating
 

@@ -83,7 +83,7 @@ flowchart LR
 
 All three run as Docker containers on one computer and publish their ports on `127.0.0.1` only.
 
-**FHIR server.** HAPI FHIR 9 in R4 mode with the HL7 Australia AU Base 6.0.0, AU Core 2.0.0 and AU Patient Summary 1.0.0 implementation guides installed. Request validation is on, multiple delete and expunge are off. This is the master copy of the record.
+**FHIR server.** HAPI FHIR 9 in R4 mode with the HL7 Australia AU Base 6.0.0, AU Core 2.0.0 and AU Patient Summary 1.0.0 implementation guides installed, with the International Patient Summary 2.0.1 that AU PS builds on. Request validation is on, multiple delete and expunge are off. This is the master copy of the record.
 
 **Database.** PostgreSQL 16 in a named Docker volume.
 

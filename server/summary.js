@@ -324,7 +324,11 @@ function clean(r, profile) {
   const { meta: _m, text: _t, ...rest } = r;
   const c = walk(rest);
   if (c.resourceType === 'DiagnosticReport') delete c.presentedForm;
-  c.meta = { profile: [profile] };
+  // AU PS makes when a medicine was taken mandatory: with no date recorded, say it is unknown rather than leave it out
+  if (c.resourceType === 'MedicationStatement' && !c.effectiveDateTime && !c.effectivePeriod) {
+    c._effectiveDateTime = { extension: [{ url: 'http://hl7.org/fhir/StructureDefinition/data-absent-reason', valueCode: 'unknown' }] };
+  }
+  if (profile) c.meta = { profile: [profile] };
   return c;
 }
 

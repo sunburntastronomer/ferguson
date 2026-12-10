@@ -496,7 +496,8 @@ app.post('/api/summary/check', async (req, reply) => {
     issues.push({ severity: i.severity, text, where: where.replace(/^Bundle\.entry\[\d+\]\.resource/, entry?.resourceType ?? 'Bundle'),
       ref: n != null ? s.sources[Number(n)] : null });
   }
-  const unknownProfile = issues.some((i) => /au-ps-/.test(i.text) && /unknown|not been checked|could not be (found|resolved)|unable to (find|resolve)/i.test(i.text));
+  // Only a profile the server has never heard of counts, not an unknown code system met while checking against one
+  const unknownProfile = issues.some((i) => /(unknown profile|profile reference)\s+'?https?:\/\/hl7\.org(\.au\/fhir\/ps|\/fhir\/uv\/ips)\/StructureDefinition\//i.test(i.text));
   await audit(`SUMMARY\tcheck\t${issues.filter((i) => ['error', 'fatal'].includes(i.severity)).length} errors\t${req.remoteLogin || 'local'}`);
   return { profilesInstalled: !unknownProfile, issues };
 });
