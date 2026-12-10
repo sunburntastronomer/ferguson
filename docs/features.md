@@ -23,6 +23,8 @@ A summary holds what matters now, not the whole history, so it follows the usual
 - **Procedures**: major ones however old; routine ones (a blood test, a dressing, a check-up) only from the last 12 months.
 - **Past problems**: all of them, except a short illness (90 days or less) that ended more than 5 years ago.
 
+![Choose what goes in](screens/summary-choose.png)
+
 **Choose what goes in** lists every entry the summary could hold, ticked if it is in, with the reason for anything the rules left out. Untick anything you'd rather leave out, or tick something back in, and the summary is made again. Your choices are kept for next time, until you choose "Go back to the usual rules". The numbers above can be changed in `site.json` (see [configuration](configuration.md)).
 
 - **PDF**: download it, open it, or (on a phone) share it from the share sheet.
