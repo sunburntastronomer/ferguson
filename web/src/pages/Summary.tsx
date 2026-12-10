@@ -32,6 +32,9 @@ async function fileFrom(url: string, name: string, type: string): Promise<File |
   if (!r.ok) return undefined;
   return new File([await r.blob()], name, { type });
 }
+// A home-screen app on the iPhone opens a download link as a screen with no way back, so there Share
+// (which offers Save to Files and Print) stands in for Download.
+const homeScreenIPhone = (navigator as Navigator & { standalone?: boolean }).standalone === true;
 const canShare = (f?: File) => !!f && typeof navigator.canShare === 'function' && navigator.canShare({ files: [f] });
 
 export function Summary() {
@@ -99,13 +102,13 @@ export function Summary() {
         <div className="summary-actions">
           <div>
             <b>PDF</b> <span className="muted small">to read, print or send</span><br />
-            <a className="btn" href="/api/summary/pdf?download=1">Download PDF</a>{' '}
-            <a className="btn ghost" href="/api/summary/pdf" target="_blank" rel="noreferrer">Open</a>{' '}
+            <a className="btn ghost" href={href('/file', { src: '/api/summary/pdf', title: comp.title ?? 'Patient summary' })}>Open</a>{' '}
+            {!(homeScreenIPhone && canShare(files.pdf)) && <><a className="btn" href="/api/summary/pdf?download=1">Download PDF</a>{' '}</>}
             {canShare(files.pdf) && <button type="button" className="btn ghost" onClick={() => share(files.pdf)}>Share</button>}
           </div>
           <div>
             <b>FHIR document</b> <span className="muted small">for another clinical system to import ({entries} records)</span><br />
-            <a className="btn" href="/api/summary/fhir?download=1">Download FHIR file</a>{' '}
+            {!(homeScreenIPhone && canShare(files.json)) && <><a className="btn" href="/api/summary/fhir?download=1">Download FHIR file</a>{' '}</>}
             {canShare(files.json) && <button type="button" className="btn ghost" onClick={() => share(files.json)}>Share</button>}{' '}
             <button type="button" className="btn ghost" onClick={() => setShowJson(!showJson)}>{showJson ? 'Hide' : 'Show'} FHIR</button>
           </div>

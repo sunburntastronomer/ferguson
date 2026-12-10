@@ -84,7 +84,7 @@ export function ImportReview() {
             <table className="list"><tbody>
               {done.map((x) => (
                 <tr key={x.id}>
-                  <td><a href={`/api/inbox/${x.id}/file`} target="_blank" rel="noreferrer">{x.name}</a><div className="small muted">Received {when(x.received)}</div></td>
+                  <td><a href={href('/file', { src: `/api/inbox/${x.id}/file`, title: x.name })}>{x.name}</a><div className="small muted">Received {when(x.received)}</div></td>
                   <td className="small">{x.status === 'filed' ? (x.ref ? <a href={href('/doc', { t: 'DocumentReference', id: x.ref.split('/')[1] })}>Added to your record</a> : 'Added to your record') : 'Set aside'}</td>
                   <td className="right">{x.status === 'set-aside' && <button type="button" className="btn ghost small" onClick={() => setStatus(x.id, { status: 'new' }).then(refresh)}>Bring back</button>}</td>
                 </tr>
@@ -164,7 +164,7 @@ function Waiting({ item, links, onDone, canRead, reading }: { item: Item; links?
   return (
     <div className="loinc-row">
       <div className="loinc-head">
-        <a href={`/api/inbox/${item.id}/file`} target="_blank" rel="noreferrer"><b>{item.name}</b></a>
+        <a href={href('/file', { src: `/api/inbox/${item.id}/file`, title: item.name })}><b>{item.name}</b></a>
         <span className="muted small"> {kb(item.size)} · received {when(item.received)} from {item.via}</span>
       </div>
       {reading && <p className="small">Claude is reading this document now. This usually takes under a minute.</p>}
@@ -227,7 +227,7 @@ function Waiting({ item, links, onDone, canRead, reading }: { item: Item; links?
       )}
       <div className="actions">
         {canRead && !reading && <button type="button" className="btn ghost small" disabled={busy || asking} onClick={readNow}>{asking ? 'Reading…' : rd ? 'Read again with Claude' : 'Read with Claude'}</button>}
-        <a className="btn ghost small" href={`/api/inbox/${item.id}/file`} target="_blank" rel="noreferrer">Open it</a>
+        <a className="btn ghost small" href={href('/file', { src: `/api/inbox/${item.id}/file`, title: item.name })}>Open it</a>
         <button type="button" className="btn small" disabled={!ready || busy} onClick={add}>{busy ? progress || 'Adding…' : 'Add to my record'}</button>
         <button type="button" className="btn ghost small" disabled={busy} onClick={() => setStatus(item.id, { status: 'set-aside' }).then(onDone)}>Set aside</button>
         {!ready && <span className="muted small">Give it a title, date and kind to add it.</span>}

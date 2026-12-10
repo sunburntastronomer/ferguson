@@ -7,6 +7,7 @@ import { Markdown, decodeBase64Utf8 } from '../Markdown';
 import type { EChartsOption } from 'echarts';
 import { EChart } from '../EChart';
 import { Files } from '../Files';
+import { goBack } from '../nav';
 
 function text(cc?: fhir4.CodeableConcept) { return cc?.text ?? cc?.coding?.[0]?.display ?? ''; }
 
@@ -104,6 +105,9 @@ function AttachmentView({ a }: { a: fhir4.Attachment }) {
       <div className="chart-head">
         <h2>{type === 'text/csv' ? 'ECG trace' : `Original ${type === 'application/pdf' ? 'PDF' : 'text'}`}</h2>
         <span className="muted small">{a.title}</span>
+        {type === 'application/pdf' && blobUrl && (
+          <button type="button" className="btn ghost small" onClick={() => goBack('#/timeline')}>✕ Close</button>
+        )}
         {textBody != null && type === 'text/markdown' && (
           <a href="#" className="small" onClick={(e) => { e.preventDefault(); setRaw(!raw); }}>{raw ? 'Show formatted' : 'Show as written'}</a>
         )}
