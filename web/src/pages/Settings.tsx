@@ -42,6 +42,36 @@ function ClaudeKey() {
   );
 }
 
+interface HaePush { at: string; from: string | null; to: string | null; received: number; added: number; updated: number; unchanged: number; kept: number; notStored: Record<string, number> }
+interface Hae { path: string; header: string; token: string; pushes: HaePush[] }
+/** Where the Health Auto Export app on the iPhone sends Apple Health readings, and what the last pushes did. */
+function HealthAutoExport() {
+  const st = useLoad(() => fetch('/api/health-auto-export').then((r) => r.json() as Promise<Hae>));
+  const [show, setShow] = useState(false);
+  const [copied, setCopied] = useState('');
+  const d = st.data;
+  const url = d ? `${location.origin}${d.path}` : '';
+  const copy = (what: string, text: string) => navigator.clipboard?.writeText(text).then(() => setCopied(what), () => setCopied(''));
+  const last = d?.pushes[0];
+  return (
+    <section className="card">
+      <h2>Apple Health sync (Health Auto Export)</h2>
+      {!d ? <p className="muted">{st.error ?? 'Checking…'}</p> : <>
+        <table className="list facts"><tbody>
+          <tr><td>URL</td><td><code>{url}</code> <button type="button" className="btn ghost small" onClick={() => copy('URL', url)}>Copy</button></td></tr>
+          <tr><td>Header key</td><td><code>{d.header}</code></td></tr>
+          <tr><td>Header value</td><td>{show ? <code>Bearer {d.token}</code> : <span className="muted">hidden</span>}{' '}
+            <button type="button" className="btn ghost small" onClick={() => setShow((s) => !s)}>{show ? 'Hide' : 'Show'}</button>{' '}
+            <button type="button" className="btn ghost small" onClick={() => copy('header value', `Bearer ${d.token}`)}>Copy</button></td></tr>
+          <tr><td>Last push</td><td>{last ? <>{when(last.at)}<div className="muted small">{last.received} readings for {last.from} to {last.to}: {last.added} added, {last.updated} updated, {last.unchanged} already there{last.kept ? `, ${last.kept} left as stored` : ''}</div></> : <span className="muted">None yet</span>}</td></tr>
+        </tbody></table>
+        {copied && <p className="small">Copied the {copied}.</p>}
+        <p className="muted small">In Health Auto Export: Automations, REST API, paste the URL, add a header with this key and value, choose Health Metrics (and Workouts if wanted), format JSON, Summarize Data off, date range Previous 7 Days. Readings already in the record are updated, never added twice. Only the URL works from your Tailscale devices; the token stops anything else on them from writing.</p>
+      </>}
+    </section>
+  );
+}
+
 interface BackupLine { time: string; result: string; file: string; size: string; detail: string }
 interface Status {
   writes: boolean; connectorWrites: boolean; remote?: boolean;
@@ -105,6 +135,8 @@ export function Settings() {
       </div>
 
       <ClaudeKey />
+
+      <HealthAutoExport />
 
       <section className="card">
         <h2>Evidence-based zones <span className="muted small">{optimal.ranges.length} tests</span></h2>

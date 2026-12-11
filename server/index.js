@@ -2,7 +2,7 @@ import Fastify from 'fastify';
 import fastifyStatic from '@fastify/static';
 import { readFile, writeFile, appendFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
-import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { checkCall, operationOutcome } from './guard.js';
 import { suggestFromPdf } from './suggest.js';
@@ -10,6 +10,7 @@ import { readDocument, status as readerStatus, saveKey, removeKey, keyTail } fro
 import { gather, assemble, notesFor, fileName, rulesFrom } from './summary.js';
 import { renderPdf } from './summary-pdf.js';
 import { parseFile, plan as importPlan, planView, transaction as importTransaction, typesToCompare, resultDays, ImportError } from './fhir-import.js';
+import { parsePayload, convert as haeConvert, daysCovered, plan as haePlan, transaction as haeTransaction, TAG as HAE_TAG, HaeError } from './health-auto-export.js';
 import { KINDS as TX_KINDS, search as txSearch, lookup as txLookup, TxError, TERMINOLOGY_BASE } from './terminology.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -684,6 +685,98 @@ app.get('/api/devices/seen', async (req, reply) => {
   seenDevices = { at: Date.now(), list };
   return list;
 });
+
+// Health Auto Export: the iPhone app posts Apple Health readings here on a schedule (REST API automation, JSON).
+// Needs the token from Settings in an Authorization: Bearer header, on top of the usual Tailscale login check.
+// The same days arrive again and again: records are matched by identifier and updated, never added twice.
+const HAE_TOKEN_FILE = process.env.HAE_TOKEN_FILE || '/secrets/health-auto-export-token.txt';
+const HAE_DIR = path.join(DATA_DIR, 'health-auto-export');
+const HAE_LOG = path.join(HAE_DIR, 'pushes.json');
+await mkdir(path.join(HAE_DIR, 'payloads'), { recursive: true });
+async function haeToken(make) {
+  try { const t = (await readFile(HAE_TOKEN_FILE, 'utf8')).trim(); if (t) return t; } catch { /* none yet */ }
+  if (!make) return null;
+  const t = randomBytes(24).toString('base64url');
+  await writeFile(HAE_TOKEN_FILE, t, { mode: 0o600 });
+  await audit('HAE\ttoken made');
+  return t;
+}
+async function haeLog() { try { return JSON.parse(await readFile(HAE_LOG, 'utf8')); } catch { return []; } }
+let haeQueue = Promise.resolve(); // one push at a time, so two batches of the same push cannot both add a record
+app.get('/api/health-auto-export', async (req, reply) => {
+  if (fromOtherSite(req)) return reply.code(403).send({ error: 'not from this site' });
+  return { path: '/api/health-auto-export', header: 'Authorization', token: await haeToken(true), pushes: (await haeLog()).slice(-20).reverse() };
+});
+app.post('/api/health-auto-export', { bodyLimit: 100 * 1024 * 1024 }, async (req, reply) => {
+  const want = await haeToken(false);
+  const got = String(req.headers.authorization ?? '').replace(/^Bearer\s+/i, '').trim();
+  const ok = want && got.length === want.length && timingSafeEqual(Buffer.from(got), Buffer.from(want));
+  if (!ok) {
+    await audit(`HAE\trefused\t${want ? 'wrong or missing token' : 'no token set up'}\t${req.remoteLogin || 'local'}`);
+    return reply.code(401).send({ error: want ? 'Wrong or missing token. Add the header Authorization: Bearer <token from Ferguson Settings>.' : 'Not set up yet: open Settings in Ferguson to make a token.' });
+  }
+  const run = haeQueue.then(() => haePush(req));
+  haeQueue = run.catch(() => {});
+  try { return await run; } catch (e) {
+    await audit(`HAE\tfailed\t${e.message}`);
+    return reply.code(e instanceof HaeError ? e.status : 502).send({ error: e.message });
+  }
+});
+async function haePush(req) {
+  const at = new Date().toISOString();
+  const text = Buffer.isBuffer(req.body) ? req.body.toString('utf8') : String(req.body ?? '');
+  // Keep the last 10 bodies as they came, to check the app's format against what was stored
+  const name = `${at.replace(/[:.]/g, '-')}.json`;
+  await writeFile(path.join(HAE_DIR, 'payloads', name), text);
+  const { readdir, unlink } = await import('node:fs/promises');
+  for (const old of (await readdir(path.join(HAE_DIR, 'payloads'))).sort().slice(0, -10)) await unlink(path.join(HAE_DIR, 'payloads', old)).catch(() => {});
+
+  const payload = parsePayload(text);
+  const subject = await getPatientRef();
+  if (!subject) throw new HaeError('There is no patient in the record yet.', 409);
+  const { items, skipped } = haeConvert(payload, subject);
+  const span = daysCovered(items);
+  const existing = span ? await summaryReader.search('Observation', { _tag: `${HAE_TAG.system}|${HAE_TAG.code}`, date: [`ge${span.from}`, `le${span.to}`] }) : [];
+  const p = haePlan(items, existing);
+  // ?dryRun=1 says what would change and changes nothing
+  if (req.query?.dryRun === '1') {
+    const show = (list) => list.map((it) => ({ key: it.key, id: it.id, value: it.res.valueQuantity?.value, why: it.why }));
+    return { dryRun: true, from: span?.from ?? null, to: span?.to ?? null, received: items.length, create: show(p.create), update: show(p.update), same: show(p.same), kept: show(p.kept), notStored: skipped };
+  }
+  let created = [], updated = [];
+  if (p.create.length || p.update.length) {
+    const r = await fetch(FHIR_BASE, { method: 'POST', headers: { 'content-type': 'application/fhir+json', accept: 'application/fhir+json' }, body: JSON.stringify(haeTransaction(p, randomUUID)), signal: AbortSignal.timeout(300000) });
+    const body = await r.json().catch(() => null);
+    if (!r.ok || body?.resourceType !== 'Bundle') throw new HaeError(`The FHIR server refused the readings (HTTP ${r.status}), so nothing was saved: ${(body?.issue ?? []).map((i) => i.diagnostics).filter(Boolean).slice(0, 3).join('; ')}`, 502);
+    const refs = (body.entry ?? []).map((e) => ({ status: e.response?.status ?? '', ref: /([A-Za-z]+\/[A-Za-z0-9.-]+)\/_history/.exec(e.response?.location ?? '')?.[1] }));
+    created = refs.slice(0, p.create.length).filter((x) => x.status.startsWith('201')).map((x) => x.ref);
+    updated = refs.slice(p.create.length).map((x) => x.ref).filter(Boolean);
+    const changed = [...created, ...updated];
+    if (changed.length) {
+      const part = (code) => ({ coding: [{ system: 'http://terminology.hl7.org/CodeSystem/provenance-participant-type', code }] });
+      const prov = {
+        resourceType: 'Provenance', target: changed.map((reference) => ({ reference })), recorded: at,
+        activity: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/v3-DataOperation', code: updated.length && !created.length ? 'UPDATE' : 'CREATE' }] },
+        reason: [{ text: `Apple Health readings sent by Health Auto Export${req.headers['automation-name'] ? ` (automation "${String(req.headers['automation-name']).slice(0, 80)}")` : ''}` }],
+        agent: [{ type: part('author'), who: subject }, { type: part('assembler'), who: { display: 'Health portal (Health Auto Export receiver)' } }],
+        entity: [{ role: 'source', what: { display: 'Health Auto Export (iPhone)' } }],
+      };
+      const pr = await fetch(`${FHIR_BASE}/Provenance`, { method: 'POST', headers: { 'content-type': 'application/fhir+json', accept: 'application/fhir+json' }, body: JSON.stringify(prov) }).catch((e) => ({ ok: false, status: String(e) }));
+      if (!pr.ok) await audit(`PROVENANCE-FAILED\tHAE\t${pr.status}`);
+    }
+  }
+  const count = (list) => list.reduce((m, it) => ({ ...m, [it.kind]: (m[it.kind] ?? 0) + 1 }), {});
+  const summary = {
+    at, from: span?.from ?? null, to: span?.to ?? null, received: items.length, added: created.length, updated: updated.length,
+    unchanged: p.same.length + (p.create.length - created.length), kept: p.kept.length,
+    byKind: { added: count(p.create), updated: count(p.update) }, notStored: skipped,
+    keptWhy: p.kept.slice(0, 10).map((it) => `${it.key}: ${it.why}`),
+    automation: String(req.headers['automation-name'] ?? '').slice(0, 80) || undefined, session: String(req.headers['session-id'] ?? '').slice(0, 80) || undefined,
+  };
+  const log = await haeLog(); log.push(summary); await writeFile(HAE_LOG, JSON.stringify(log.slice(-200), null, 2));
+  await audit(`HAE\tpush\t${items.length} readings\t${created.length} added\t${updated.length} updated\t${summary.unchanged} unchanged\t${p.kept.length} kept\t${req.remoteLogin || 'local'}`);
+  return summary;
+}
 
 for (const prefix of ['/api/fhir', '/fhir']) {
   app.all(prefix, (req, reply) => forward(req, reply, prefix));
