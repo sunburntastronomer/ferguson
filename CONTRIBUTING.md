@@ -24,7 +24,7 @@ Thank you for helping. Ferguson holds the most private data a person has, so a f
 ## Working on the code
 
 ```sh
-npm test                       # the guard's tests (Node's built-in runner)
+npm ci && npm test             # the tests (Node's built-in runner)
 cd deploy && docker compose build portal && docker compose up -d portal
 ```
 
@@ -39,3 +39,5 @@ The screens are in `web/src/pages`, shared data loading in `web/src/data.ts`, an
 ## Pull requests
 
 Keep each one to a single change, say what you tested, and describe anything a person upgrading must do.
+
+Every pull request is checked automatically (`.github/workflows/ci.yml`): the tests run, the web app is type checked and built, and the portal image is built. Nothing is deployed. If you add a dependency, commit the updated `package-lock.json` with it.
