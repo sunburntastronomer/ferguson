@@ -65,6 +65,17 @@ docker compose -f demo/docker-compose.yml up --build
 
 Open http://localhost:8091. The patient is built by `demo/seed.mjs`, and `demo/screenshots.mjs` retakes the pictures in the feature guide. Never put a real record in the demo: it has none of the safeguards of the real FHIR server.
 
+### A test copy with a real FHIR server
+
+The demo is quick, but its FHIR server is a stand-in that checks nothing. To try a change against the real thing, start the test copy. It runs the same HAPI FHIR server, database and portal as a real setup, loaded with the same invented patient, under its own name and volumes so it cannot touch a real record.
+
+```sh
+docker compose -f testbed/docker-compose.yml up -d --build
+docker compose -f testbed/docker-compose.yml logs -f seed    # watch the made-up patient load
+```
+
+Open http://localhost:8092. The first start takes several minutes while the FHIR server installs the Australian profiles. It needs about 3 GB of memory. `down` stops it and keeps its data; `down -v` wipes it so the next start loads it afresh. Never put a real record in it.
+
 ## Things to know before you rely on it
 
 - It was built for one person's record and has been used by one person. Expect rough edges.
