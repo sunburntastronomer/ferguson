@@ -45,6 +45,8 @@ services:
     depends_on:
       - fhir
     ports:
+      # Keep the "127.0.0.1:" in front. It is what limits the portal to this computer; without it the portal is
+      # open to the whole network. (Inside the container the portal listens on 0.0.0.0, which is as it should be.)
       - "127.0.0.1:8090:3000"
     environment:
       FHIR_BASE: http://fhir:8080/fhir
