@@ -705,6 +705,10 @@ app.setNotFoundHandler((req, reply) => {
   return reply.code(404).send({ error: 'not found' });
 });
 
+// 0.0.0.0 is deliberate. Inside its container the portal must listen on every interface, or Docker's port
+// mapping cannot reach it. What keeps the portal off the network is the "127.0.0.1:" in front of the port in
+// docker-compose.yml. Leave both as they are: changing this to 127.0.0.1 breaks the mapping, and loosening the
+// mapping puts the portal on the network.
 await app.listen({ host: '0.0.0.0', port: PORT });
 
 // Warm up validation in the background so the first save isn't the slow one

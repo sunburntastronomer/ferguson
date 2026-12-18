@@ -91,7 +91,7 @@ flowchart LR
   term -. "HTTPS, FHIR $expand and $lookup" .-> tx
 ```
 
-All three run as Docker containers on one computer and publish their ports on `127.0.0.1` only.
+All three run as Docker containers on one computer and publish their ports on `127.0.0.1` only. Inside its container the portal listens on every interface (`0.0.0.0`), which Docker's port mapping needs; the `127.0.0.1:` prefix on the published port in the compose file is what keeps it off the network, so neither should be changed.
 
 **FHIR server.** HAPI FHIR 9 in R4 mode with the HL7 Australia AU Base 6.0.0, AU Core 2.0.0 and AU Patient Summary 1.0.0 implementation guides installed, with the International Patient Summary 2.0.1 that AU PS builds on. Request validation is on, multiple delete and expunge are off. This is the master copy of the record.
 
