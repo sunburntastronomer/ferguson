@@ -5,6 +5,7 @@ import path from 'node:path';
 import { createHash, randomBytes, randomUUID } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
 import { checkCall, operationOutcome } from './guard.js';
+import { VERSION } from './version.js';
 import { suggestFromPdf } from './suggest.js';
 import { readDocument, status as readerStatus, saveKey, removeKey, keyTail } from './reader.js';
 import { gather, assemble, notesFor, fileName, rulesFrom } from './summary.js';
@@ -63,11 +64,11 @@ app.get('/api/health', async (_req, reply) => {
     const ok = r.ok;
     const body = ok ? await r.json() : null;
     return reply.code(ok ? 200 : 502).send({
-      portal: 'ok', fhir: ok ? 'ok' : `HTTP ${r.status}`, fhirVersion: body?.software?.version,
+      portal: 'ok', version: VERSION, fhir: ok ? 'ok' : `HTTP ${r.status}`, fhirVersion: body?.software?.version,
       ms: Date.now() - t0, writes: WRITES,
     });
   } catch (e) {
-    return reply.code(502).send({ portal: 'ok', fhir: 'not answering', error: String(e.message || e), writes: WRITES });
+    return reply.code(502).send({ portal: 'ok', version: VERSION, fhir: 'not answering', error: String(e.message || e), writes: WRITES });
   }
 });
 
