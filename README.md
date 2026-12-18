@@ -91,6 +91,10 @@ Ferguson was conceived by David O'Driscoll, who set its direction and decided ho
 
 See [CONTRIBUTING.md](CONTRIBUTING.md). The one rule above all others: **never commit health data**, yours or anyone else's.
 
+## Security
+
+Found a security problem? Please report it privately, not in a public issue. [SECURITY.md](SECURITY.md) says how.
+
 ## Licence
 
 Apache License 2.0. See [LICENSE](LICENSE).
