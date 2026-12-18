@@ -11,7 +11,7 @@ import { readDocument, status as readerStatus, saveKey, removeKey, keyTail } fro
 import { gather, assemble, notesFor, fileName, rulesFrom } from './summary.js';
 import { renderPdf } from './summary-pdf.js';
 import { parseFile, plan as importPlan, planView, transaction as importTransaction, typesToCompare, resultDays, ImportError } from './fhir-import.js';
-import { parsePayload, convert as haeConvert, daysCovered, plan as haePlan, transaction as haeTransaction, TAG as HAE_TAG, HaeError } from './health-auto-export.js';
+import { parsePayload, convert as haeConvert, daysCovered, plan as haePlan, transaction as haeTransaction, refusalText as haeRefusal, TAG as HAE_TAG, HaeError } from './health-auto-export.js';
 import { KINDS as TX_KINDS, search as txSearch, lookup as txLookup, TxError, TERMINOLOGY_BASE } from './terminology.js';
 
 const here = path.dirname(fileURLToPath(import.meta.url));
@@ -765,9 +765,9 @@ async function haePush(req) {
   }
   let created = [], updated = [];
   if (p.create.length || p.update.length) {
-    const r = await fetch(FHIR_BASE, { method: 'POST', headers: { 'content-type': 'application/fhir+json', accept: 'application/fhir+json' }, body: JSON.stringify(haeTransaction(p, randomUUID)), signal: AbortSignal.timeout(300000) });
+    const r = await fetch(FHIR_BASE, { method: 'POST', headers: { 'content-type': 'application/fhir+json', accept: 'application/fhir+json' }, body: JSON.stringify(haeTransaction(p, randomUUID, FHIR_BASE)), signal: AbortSignal.timeout(300000) });
     const body = await r.json().catch(() => null);
-    if (!r.ok || body?.resourceType !== 'Bundle') throw new HaeError(`The FHIR server refused the readings (HTTP ${r.status}), so nothing was saved: ${(body?.issue ?? []).map((i) => i.diagnostics).filter(Boolean).slice(0, 3).join('; ')}`, 502);
+    if (!r.ok || body?.resourceType !== 'Bundle') throw new HaeError(`The FHIR server refused the readings (HTTP ${r.status}), so nothing was saved: ${haeRefusal(body)}`, 502);
     const refs = (body.entry ?? []).map((e) => ({ status: e.response?.status ?? '', ref: /([A-Za-z]+\/[A-Za-z0-9.-]+)\/_history/.exec(e.response?.location ?? '')?.[1] }));
     created = refs.slice(0, p.create.length).filter((x) => x.status.startsWith('201')).map((x) => x.ref);
     updated = refs.slice(p.create.length).map((x) => x.ref).filter(Boolean);

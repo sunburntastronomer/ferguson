@@ -281,10 +281,23 @@ export function plan(items, existing) {
   return { create, update, same, kept };
 }
 
-/** A FHIR transaction for the plan. New records are created only if their identifier is still unknown. */
-export function transaction(p, uuid) {
+/**
+ * A FHIR transaction for the plan. New records are created only if their identifier is still unknown.
+ * Every entry has a fullUrl: the FHIR server's validator refuses a relative reference such as
+ * Patient/1 inside an entry without one, which made every push that changed a stored reading fail.
+ */
+export function transaction(p, uuid, base = '') {
+  const root = String(base).replace(/\/$/, '');
   const entry = [];
   for (const it of p.create) entry.push({ fullUrl: `urn:uuid:${uuid()}`, resource: it.res, request: { method: 'POST', url: 'Observation', ifNoneExist: `identifier=${encodeURIComponent(`${IDSYS}|${it.key}`)}` } });
-  for (const it of p.update) entry.push({ resource: it.res, request: { method: 'PUT', url: `Observation/${it.id}`, ...(it.version ? { ifMatch: `W/"${it.version}"` } : {}) } });
+  for (const it of p.update) entry.push({ fullUrl: `${root}/Observation/${it.id}`, resource: it.res, request: { method: 'PUT', url: `Observation/${it.id}`, ...(it.version ? { ifMatch: `W/"${it.version}"` } : {}) } });
   return { resourceType: 'Bundle', type: 'transaction', entry };
+}
+
+/** What the FHIR server said was wrong, errors before warnings, so a refusal is explained by its cause. */
+export function refusalText(outcome, max = 3) {
+  const rank = { fatal: 0, error: 1, warning: 2, information: 3 };
+  return (outcome?.issue ?? []).filter((i) => i?.diagnostics)
+    .sort((a, b) => (rank[a.severity] ?? 4) - (rank[b.severity] ?? 4))
+    .slice(0, max).map((i) => i.diagnostics).join('; ');
 }

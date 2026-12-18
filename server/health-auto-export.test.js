@@ -1,7 +1,7 @@
 // Health Auto Export pushes, with made-up readings. No real data.
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { parsePayload, convert, plan, transaction, daysCovered, iso, IDSYS, HaeError } from './health-auto-export.js';
+import { parsePayload, convert, plan, transaction, refusalText, daysCovered, iso, IDSYS, HaeError } from './health-auto-export.js';
 
 const ME = { reference: 'Patient/1', display: 'Alex Example' };
 let u = 0;
@@ -110,6 +110,9 @@ test('the same push twice changes nothing; changed days are updated, never added
   assert.equal(tx.entry[0].request.method, 'PUT');
   assert.match(tx.entry[0].request.url, /^Observation\/1\d\d$/);
   assert.equal(tx.entry[0].request.ifMatch, 'W/"1"');
+  const sent = transaction(p, uuid, 'http://fhir:8080/fhir/');
+  assert.ok(sent.entry.every((e) => e.fullUrl), 'every entry has a fullUrl, or the server refuses its relative references');
+  assert.equal(sent.entry[0].fullUrl, `http://fhir:8080/fhir/${sent.entry[0].request.url}`);
 });
 
 test('a day cut short at the start of the 7-day window never lowers what is stored', () => {
@@ -145,4 +148,13 @@ test('new records are created only if their identifier is still unknown', () => 
   const tx = transaction(plan(items, []), uuid);
   assert.equal(tx.type, 'transaction');
   assert.ok(tx.entry.every((e) => e.request.method === 'POST' && e.request.ifNoneExist.startsWith('identifier=urn%3Ax-apple-health-export%7C')));
+});
+
+test('a refusal is explained by its errors, not by the warnings that came first', () => {
+  const outcome = { issue: [
+    { severity: 'warning', diagnostics: 'w1' }, { severity: 'warning', diagnostics: 'w2' }, { severity: 'warning', diagnostics: 'w3' },
+    { severity: 'information' }, { severity: 'error', diagnostics: 'the real reason' },
+  ] };
+  assert.equal(refusalText(outcome), 'the real reason; w1; w2');
+  assert.equal(refusalText(null), '');
 });
