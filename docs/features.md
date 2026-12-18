@@ -29,7 +29,7 @@ A summary holds what matters now, not the whole history, so it follows the usual
 
 - **PDF**: download it, open it, or (on a phone) share it from the share sheet.
 - **FHIR document**: the same summary as a FHIR R4 document Bundle that another clinical system can import. Show FHIR displays it on the page.
-- **Check against AU PS** sends the document to your FHIR server to be checked against the AU PS profiles and lists anything that doesn't conform, with a link to the record to fix. Nothing is saved.
+- **Check against AU PS** sends the document to your FHIR server to be checked against the AU PS profiles and lists anything that doesn't conform, with a link to the record to fix. Nothing is saved. Warnings that only say the server has no copy of a code system or value set (LOINC, SNOMED CT-AU and the Australian value sets are not loaded) are kept in their own closed group, because they are expected and are not faults in the summary.
 
 Notes under the buttons say what is missing, such as an IHI or Medicare number, or allergies that have not been recorded. With no allergies recorded, the summary says there is no information about allergies. It never says "no known allergies", because only you can say that.
 

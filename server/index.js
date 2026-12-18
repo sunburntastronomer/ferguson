@@ -8,7 +8,7 @@ import { checkCall, operationOutcome, fromAnotherSite, fhirContentType } from '.
 import { VERSION } from './version.js';
 import { suggestFromPdf } from './suggest.js';
 import { readDocument, status as readerStatus, saveKey, removeKey, keyTail } from './reader.js';
-import { gather, assemble, notesFor, fileName, rulesFrom } from './summary.js';
+import { gather, assemble, notesFor, fileName, rulesFrom, terminologyNotLoaded } from './summary.js';
 import { renderPdf } from './summary-pdf.js';
 import { parseFile, plan as importPlan, planView, transaction as importTransaction, typesToCompare, resultDays, ImportError } from './fhir-import.js';
 import { parsePayload, convert as haeConvert, daysCovered, plan as haePlan, transaction as haeTransaction, refusalText as haeRefusal, TAG as HAE_TAG, HaeError } from './health-auto-export.js';
@@ -534,8 +534,11 @@ app.post('/api/summary/check', async (req, reply) => {
     seen.add(k);
     const n = /^Bundle\.entry\[(\d+)\]/.exec(where)?.[1];
     const entry = n != null ? s.bundle.entry[Number(n)]?.resource : undefined;
-    issues.push({ severity: i.severity, text, where: where.replace(/^Bundle\.entry\[\d+\]\.resource/, entry?.resourceType ?? 'Bundle'),
-      ref: n != null ? s.sources[Number(n)] : null });
+    const issue = { severity: i.severity, text, where: where.replace(/^Bundle\.entry\[\d+\]\.resource/, entry?.resourceType ?? 'Bundle'),
+      ref: n != null ? s.sources[Number(n)] : null };
+    // The server has no terminology loaded, so it says so for every coded value. Marked, so the page can set them apart
+    if (terminologyNotLoaded(issue)) issue.terminology = true;
+    issues.push(issue);
   }
   // Only a profile the server has never heard of counts, not an unknown code system met while checking against one
   const unknownProfile = issues.some((i) => /(unknown profile|profile reference)\s+'?https?:\/\/hl7\.org(\.au\/fhir\/ps|\/fhir\/uv\/ips)\/StructureDefinition\//i.test(i.text));
