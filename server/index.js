@@ -465,7 +465,7 @@ async function currentSummary(fresh) {
   if (!fresh && lastSummary && Date.now() - lastSummary.at < 15 * 60 * 1000) return lastSummary;
   const site = JSON.parse(await configText('site.json').catch(() => '{}'));
   const g = await gather(summaryReader, { cpapDevice: site.cpapDevice, rules: rulesFrom(site.summary), choices: await readSummaryChoices() });
-  lastSummary = { at: Date.now(), ...assemble(g, { uuid: randomUUID, timeZone: site.timeZone || undefined }), notes: notesFor(g), curation: g.curation, rules: g.rules };
+  lastSummary = { at: Date.now(), ...assemble(g, { uuid: randomUUID, timeZone: site.timeZone || undefined, custodian: site.summary?.custodian }), notes: notesFor(g), curation: g.curation, rules: g.rules };
   return lastSummary;
 }
 async function summaryOr500(req, reply, fresh) {

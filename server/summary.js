@@ -535,11 +535,39 @@ function relink(r, fullUrlOf) {
 }
 
 /**
+ * Who keeps the record, for Composition.custodian (AU PS: populate if known).
+ * From site.json summary.custodian: a name, and an ABN or HPI-O where the organisation has one.
+ * With none set, the record is the person's own, kept in this software, and the summary says so.
+ */
+export function custodianFrom(conf, patientName, software = 'Ferguson') {
+  const name = typeof conf?.name === 'string' ? conf.name.trim().slice(0, 200) : '';
+  const digits = (v) => String(v ?? '').replace(/\s/g, '');
+  const identifier = [];
+  if (name) {
+    const hpio = digits(conf.hpio), abn = digits(conf.abn);
+    if (/^800362\d{10}$/.test(hpio)) identifier.push({
+      type: { coding: [{ system: 'http://terminology.hl7.org.au/CodeSystem/v2-0203', code: 'NOI', display: 'National Organisation Identifier' }], text: 'HPI-O' },
+      system: 'http://ns.electronichealth.net.au/id/hi/hpio/1.0', value: hpio,
+    });
+    if (/^\d{11}$/.test(abn)) identifier.push({
+      type: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/v2-0203', code: 'XX', display: 'Organization identifier' }], text: 'ABN' },
+      system: 'http://hl7.org.au/id/abn', value: abn,
+    });
+  }
+  return {
+    resourceType: 'Organization', meta: { profile: [PROFILE.Organization] },
+    ...(identifier.length ? { identifier } : {}),
+    active: true,
+    name: name || `Personal health record of ${patientName || 'the patient'}, kept by them in ${software}`,
+  };
+}
+
+/**
  * Build the document Bundle and the view of it.
  * @param {Awaited<ReturnType<typeof gather>>} g
- * @param {{ now?: number, uuid: () => string, software?: string, timeZone?: string }} opts
+ * @param {{ now?: number, uuid: () => string, software?: string, timeZone?: string, custodian?: { name?: string, abn?: string, hpio?: string } }} opts
  */
-export function assemble(g, { now = Date.now(), uuid, software = 'Ferguson', timeZone = 'Australia/Sydney' }) {
+export function assemble(g, { now = Date.now(), uuid, software = 'Ferguson', timeZone = 'Australia/Sydney', custodian }) {
   const when = new Date(now).toISOString().replace(/\.\d{3}Z$/, 'Z');
   // The day as the person sees it, not as the server's clock (UTC) has it
   let day;
@@ -549,7 +577,7 @@ export function assemble(g, { now = Date.now(), uuid, software = 'Ferguson', tim
   const idFor = (ref) => { if (!ids.has(ref)) ids.set(ref, uuid()); return ids.get(ref); };
   const all = [g.patient, ...Object.values(g.sections).flat(), ...g.support];
   for (const r of all) idFor(`${r.resourceType}/${r.id}`);
-  const deviceId = uuid(), compId = uuid();
+  const deviceId = uuid(), compId = uuid(), custodianId = uuid();
   const fullUrlOf = new Map([...ids].map(([k, v]) => [k, `urn:uuid:${v}`]));
 
   const profileFor = (r) => {
@@ -628,6 +656,8 @@ export function assemble(g, { now = Date.now(), uuid, software = 'Ferguson', tim
 
   const device = { resourceType: 'Device', id: deviceId, deviceName: [{ name: software, type: 'user-friendly-name' }], type: { text: 'Personal health record software' } };
   device.text = entryText(device);
+  const keeper = { ...custodianFrom(custodian, nameOf(p), software), id: custodianId };
+  keeper.text = entryText(keeper);
   const composition = {
     resourceType: 'Composition', id: compId,
     meta: { profile: [`${PS}au-ps-composition`] },
@@ -641,6 +671,7 @@ export function assemble(g, { now = Date.now(), uuid, software = 'Ferguson', tim
     author: [patientRef, { reference: `urn:uuid:${deviceId}`, display: software }],
     title: view.title,
     attester: [{ mode: 'personal', time: when, party: patientRef }],
+    custodian: { reference: `urn:uuid:${custodianId}`, display: keeper.name },
     section: sections,
   };
   for (const s of composition.section) for (const e of s.entry ?? []) if (e.display === undefined) delete e.display;
@@ -651,6 +682,7 @@ export function assemble(g, { now = Date.now(), uuid, software = 'Ferguson', tim
     ...[...new Set(Object.values(g.sections).flat())].map(entryFor),
     ...g.support.map(entryFor),
     { fullUrl: `urn:uuid:${deviceId}`, resource: device },
+    { fullUrl: `urn:uuid:${custodianId}`, resource: keeper },
   ];
   const bundle = {
     resourceType: 'Bundle', id: uuid(),
