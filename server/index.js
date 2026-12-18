@@ -4,7 +4,8 @@ import { readFile, writeFile, appendFile, mkdir } from 'node:fs/promises';
 import path from 'node:path';
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
 import { fileURLToPath } from 'node:url';
-import { checkCall, operationOutcome } from './guard.js';
+import { checkCall, operationOutcome, fromAnotherSite, fhirContentType } from './guard.js';
+import { VERSION } from './version.js';
 import { suggestFromPdf } from './suggest.js';
 import { readDocument, status as readerStatus, saveKey, removeKey, keyTail } from './reader.js';
 import { gather, assemble, notesFor, fileName, rulesFrom } from './summary.js';
@@ -52,6 +53,16 @@ app.addHook('onRequest', async (req, reply) => {
   return reply.code(403).type('text/plain').send('This health portal is private. Sign in to Tailscale as its owner to open it.');
 });
 
+// Only the portal's own pages may change anything. A page on another website, open in a browser on this
+// computer, could otherwise send a POST here: the browser would deliver it, and the portal trusts localhost.
+// Phone Shortcuts and the importers are not browser pages and send neither header, so they pass.
+app.addHook('onRequest', async (req, reply) => {
+  if (!fromAnotherSite(req.method, req.headers)) return;
+  req.log.warn({ method: req.method, path: req.url.split('?')[0], origin: req.headers.origin }, 'request from another site refused');
+  await audit(`REFUSED-OTHER-SITE\t${req.method}\t${req.url.split('?')[0]}\t${String(req.headers.origin || req.headers['sec-fetch-site'] || '').slice(0, 200)}`);
+  return reply.code(403).send({ error: 'not allowed from another site' });
+});
+
 // Health data must not be cached anywhere
 app.addHook('onSend', async (req, reply) => {
   if (req.url.startsWith('/api') || req.url.startsWith('/fhir')) reply.header('Cache-Control', 'no-store');
@@ -64,11 +75,11 @@ app.get('/api/health', async (_req, reply) => {
     const ok = r.ok;
     const body = ok ? await r.json() : null;
     return reply.code(ok ? 200 : 502).send({
-      portal: 'ok', fhir: ok ? 'ok' : `HTTP ${r.status}`, fhirVersion: body?.software?.version,
+      portal: 'ok', version: VERSION, fhir: ok ? 'ok' : `HTTP ${r.status}`, fhirVersion: body?.software?.version,
       ms: Date.now() - t0, writes: WRITES,
     });
   } catch (e) {
-    return reply.code(502).send({ portal: 'ok', fhir: 'not answering', error: String(e.message || e), writes: WRITES });
+    return reply.code(502).send({ portal: 'ok', version: VERSION, fhir: 'not answering', error: String(e.message || e), writes: WRITES });
   }
 });
 
@@ -102,8 +113,17 @@ async function forward(req, reply, prefix) {
   }
 
   const headers = {};
-  for (const h of ['accept', 'content-type', 'if-match', 'if-none-exist', 'prefer']) {
+  for (const h of ['accept', 'if-match', 'if-none-exist', 'prefer']) {
     if (req.headers[h]) headers[h] = req.headers[h];
+  }
+  // A body goes on to the FHIR server only as FHIR JSON, under a header the portal writes itself
+  if (!['GET', 'HEAD'].includes(req.method) && req.body?.length) {
+    const type = fhirContentType(req.headers['content-type'], { form: seg.at(-1) === '_search' });
+    if (!type) {
+      if (decision.write) await audit(`REFUSED\t${prefix}\t${req.method}\t${url.pathname}\tcontent type`);
+      return reply.code(415).type('application/fhir+json').send(operationOutcome('Records must be sent as FHIR JSON (Content-Type: application/fhir+json)'));
+    }
+    headers['content-type'] = type;
   }
   if (!headers.accept) headers.accept = 'application/fhir+json';
   // HAPI reuses search results for a minute; ask for fresh ones so a change shows straight away
@@ -798,6 +818,10 @@ app.setNotFoundHandler((req, reply) => {
   return reply.code(404).send({ error: 'not found' });
 });
 
+// 0.0.0.0 is deliberate. Inside its container the portal must listen on every interface, or Docker's port
+// mapping cannot reach it. What keeps the portal off the network is the "127.0.0.1:" in front of the port in
+// docker-compose.yml. Leave both as they are: changing this to 127.0.0.1 breaks the mapping, and loosening the
+// mapping puts the portal on the network.
 await app.listen({ host: '0.0.0.0', port: PORT });
 
 // Warm up validation in the background so the first save isn't the slow one

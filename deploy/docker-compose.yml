@@ -1,4 +1,4 @@
-# Ferguson: FHIR server, its database and the portal. Everything listens on localhost only.
+# Ferguson: FHIR server, its database and the portal. Only the portal is published, and only on this computer.
 # Copy .env.example to .env, set DB_PASSWORD, then: docker compose up -d
 name: ferguson
 
@@ -10,8 +10,8 @@ services:
     depends_on:
       db:
         condition: service_healthy
-    ports:
-      - "127.0.0.1:8080:8080"
+    # No port is published. Only the portal talks to the FHIR server, over Docker's own network, so every
+    # request passes the portal's guard. To reach the server directly for maintenance, see docker-compose.admin.yml.
     environment:
       SPRING_CONFIG_LOCATION: "file:///config/application.yaml"
       JAVA_TOOL_OPTIONS: "-Xms512m -Xmx2g"
@@ -45,6 +45,8 @@ services:
     depends_on:
       - fhir
     ports:
+      # Keep the "127.0.0.1:" in front. It is what limits the portal to this computer; without it the portal is
+      # open to the whole network. (Inside the container the portal listens on 0.0.0.0, which is as it should be.)
       - "127.0.0.1:8090:3000"
     environment:
       FHIR_BASE: http://fhir:8080/fhir

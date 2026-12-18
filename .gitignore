@@ -1,5 +1,6 @@
 node_modules/
 web/dist/
+*.tsbuildinfo
 
 # Your own installation: settings, data, secrets and backups never belong in the repository
 /config/

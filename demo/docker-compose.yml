@@ -13,6 +13,7 @@ services:
     environment:
       FHIR_BASE: http://demo-fhir:8080/fhir
       FHIR_PUBLIC_BASE: http://localhost:8091/api/fhir
+    # Keep the "127.0.0.1:" in front: it limits the demo to this computer
     ports: ["127.0.0.1:8091:3000"]
     depends_on: [demo-fhir]
     mem_limit: 384m

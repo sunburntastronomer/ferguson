@@ -1,0 +1,78 @@
+# A test copy of Ferguson: the same three parts as the real setup (HAPI FHIR, PostgreSQL, the portal),
+# holding only the made-up patient "Alex Example". Use it to try a change against a real FHIR server
+# before it goes near a real record. It has its own name, network and volumes, so it cannot touch yours.
+#
+#   docker compose -f testbed/docker-compose.yml up -d --build     start it, then open http://localhost:8092
+#   docker compose -f testbed/docker-compose.yml logs -f seed      watch the made-up patient being loaded
+#   docker compose -f testbed/docker-compose.yml down              stop it (the data is kept)
+#   docker compose -f testbed/docker-compose.yml down -v           stop it and wipe it; the next start loads it afresh
+#
+# The first start is slow: HAPI downloads and installs the Australian profiles before it answers (several minutes).
+# Never load a real record into it.
+name: ferguson-test
+
+services:
+  fhir:
+    image: hapiproject/hapi:v9.0.0-1
+    restart: "no"
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      SPRING_CONFIG_LOCATION: "file:///config/application.yaml"
+      # A smaller heap than the real setup: the made-up patient is small
+      JAVA_TOOL_OPTIONS: "-Xms256m -Xmx1280m"
+      DB_PASSWORD: ferguson-test
+    volumes:
+      - ../deploy/hapi:/config:ro   # the very same server settings as the real setup
+    mem_limit: 2g
+
+  db:
+    image: postgres:16
+    restart: "no"
+    environment:
+      POSTGRES_DB: hapi
+      POSTGRES_USER: hapi
+      POSTGRES_PASSWORD: ferguson-test
+    volumes:
+      - testdb:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hapi -d hapi"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    mem_limit: 512m
+
+  portal:
+    build: ..
+    restart: "no"
+    depends_on:
+      - fhir
+    ports:
+      - "127.0.0.1:8092:3000"   # this computer only; keep the 127.0.0.1
+    environment:
+      FHIR_BASE: http://fhir:8080/fhir
+      FHIR_PUBLIC_BASE: http://localhost:8080/fhir
+      PORTAL_WRITES: "true"
+      CONNECTOR_WRITES: "false"
+      TERMINOLOGY_BASE: ${TERMINOLOGY_BASE:-https://tx.ontoserver.csiro.au/fhir}
+    volumes:
+      - testdata:/data
+    mem_limit: 384m
+
+  # Runs once: waits for the FHIR server, then loads the made-up patient if the server is empty.
+  seed:
+    image: node:24-alpine
+    restart: "no"
+    depends_on:
+      - fhir
+    command: node /repo/testbed/load.mjs
+    environment:
+      FHIR_BASE: http://fhir:8080/fhir
+    volumes:
+      - ..:/repo:ro
+    mem_limit: 512m
+
+volumes:
+  testdb:
+  testdata:

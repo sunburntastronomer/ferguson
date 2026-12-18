@@ -126,6 +126,7 @@ export function Settings() {
         <section className="card">
           <h2>Server</h2>
           <table className="list facts"><tbody>
+            <tr><td>Ferguson version</td><td>{health.version ?? 'Unknown'}</td></tr>
             <tr><td>FHIR server</td><td>{health.fhir === 'ok' ? `Answering (HAPI ${health.fhirVersion}, ${health.ms} ms)` : <span className="bad">{health.fhir}</span>}</td></tr>
             <tr><td>Saving from these screens</td><td>{status.writes ? 'On' : 'Off (read-only)'}</td></tr>
             <tr><td>Saving through Claude</td><td>{status.connectorWrites ? 'On' : 'Off'}<div className="muted small">Comes with the connector in phase 3. Deleting is never allowed.</div></td></tr>

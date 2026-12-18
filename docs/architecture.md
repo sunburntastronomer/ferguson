@@ -12,12 +12,12 @@ flowchart LR
   share(["Phone share sheet"])
   claude(["Claude connector<br/><i>planned</i>"])
 
-  subgraph host["«node» Host computer, running Docker. Every port is published on 127.0.0.1 only"]
+  subgraph host["«node» Host computer, running Docker. Only the portal is published, on 127.0.0.1"]
     direction LR
     ts["«component»<br/><b>Tailscale Serve</b><br/><i>optional remote access</i>"]
     importers["«component»<br/><b>Importers</b><br/>Apple Health, SleepHQ"]
     portal["«component»<br/><b>Portal</b> :8090<br/>web app and guard service"]
-    fhir["«component»<br/><b>HAPI FHIR server</b> :8080<br/>R4, AU Base, AU Core<br/>master copy of the record"]
+    fhir["«component»<br/><b>HAPI FHIR server</b><br/>not published<br/>R4, AU Base, AU Core<br/>master copy of the record"]
     db[("«database»<br/><b>PostgreSQL 16</b>")]
     backup["«component»<br/><b>Backup scripts</b><br/>pg_dump, GnuPG"]
     folders[/"«artifact»<br/><b>Host folders</b><br/>config, data, secrets"/]
@@ -91,7 +91,7 @@ flowchart LR
   term -. "HTTPS, FHIR $expand and $lookup" .-> tx
 ```
 
-All three run as Docker containers on one computer and publish their ports on `127.0.0.1` only.
+All three run as Docker containers on one computer. Only the portal is published, on `127.0.0.1`; the FHIR server and the database are reachable only by the other containers, so every request to the record passes the portal's guard. Inside its container the portal listens on every interface (`0.0.0.0`), which Docker's port mapping needs; the `127.0.0.1:` prefix on the published port in the compose file is what keeps it off the network, so neither should be changed.
 
 **FHIR server.** HAPI FHIR 9 in R4 mode with the HL7 Australia AU Base 6.0.0, AU Core 2.0.0 and AU Patient Summary 1.0.0 implementation guides installed, with the International Patient Summary 2.0.1 that AU PS builds on. Request validation is on, multiple delete and expunge are off. This is the master copy of the record.
 
@@ -127,6 +127,8 @@ Records read from a document carry a `needs-review` tag until the person has che
 ## Remote access
 
 The portal trusts requests from localhost. A request arriving through Tailscale Serve carries a `Tailscale-User-Login` header that Serve sets itself; the portal accepts it only if that login is listed in `TAILSCALE_LOGINS`. With the list empty, nobody remote gets in.
+
+Because localhost is trusted, the portal checks where every change comes from. A request that would change anything (any method other than GET, HEAD or OPTIONS) is refused when its `Origin` or `Sec-Fetch-Site` header shows it was sent by a page on another website. Phone Shortcuts and the importers are not browser pages, send neither header, and pass. Bodies forwarded to the FHIR server must be FHIR JSON, and the portal writes the `Content-Type` it forwards itself.
 
 Do not publish the ports on a public address or put the portal behind a proxy that does not authenticate.
 
