@@ -28,6 +28,12 @@ npm test                       # the guard's tests (Node's built-in runner)
 cd deploy && docker compose build portal && docker compose up -d portal
 ```
 
+To try a change against a real FHIR server holding only made-up data, use the test copy:
+
+```sh
+docker compose -f testbed/docker-compose.yml up -d --build     # http://localhost:8092
+```
+
 The screens are in `web/src/pages`, shared data loading in `web/src/data.ts`, and the server in `server/`. Config files under `config/` are read on each request, so editing one needs no rebuild.
 
 ## Pull requests

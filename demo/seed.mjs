@@ -176,8 +176,8 @@ export function build(now = Date.now()) {
   add({ resourceType: 'AllergyIntolerance', clinicalStatus: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/allergyintolerance-clinical', code: 'active' }] },
     verificationStatus: { coding: [{ system: 'http://terminology.hl7.org/CodeSystem/allergyintolerance-verification', code: 'confirmed' }] }, type: 'allergy', criticality: 'low', recordedDate: '2009-05-14', code: { coding: [{ system: SCT, code: '387406002', display: 'Sulfonamide' }], text: 'Sulfonamide antibiotics' }, patient: subject,
     reaction: [{ manifestation: [{ coding: [{ system: SCT, code: '271807003', display: 'Rash' }], text: 'Rash' }] }] });
-  add({ resourceType: 'FamilyMemberHistory', status: 'completed', patient: subject, relationship: { text: 'Father' }, deceasedBoolean: true, condition: [{ code: { text: 'Heart attack' }, onsetAge: { value: 62, unit: 'years' } }] });
-  add({ resourceType: 'FamilyMemberHistory', status: 'completed', patient: subject, relationship: { text: 'Mother' }, condition: [{ code: { text: 'Type 2 diabetes' }, onsetAge: { value: 70, unit: 'years' } }] });
+  add({ resourceType: 'FamilyMemberHistory', status: 'completed', patient: subject, relationship: { text: 'Father' }, deceasedBoolean: true, condition: [{ code: { text: 'Heart attack' }, onsetAge: { value: 62, unit: 'years', system: UCUM, code: 'a' } }] });
+  add({ resourceType: 'FamilyMemberHistory', status: 'completed', patient: subject, relationship: { text: 'Mother' }, condition: [{ code: { text: 'Type 2 diabetes' }, onsetAge: { value: 70, unit: 'years', system: UCUM, code: 'a' } }] });
   add({ resourceType: 'Procedure', status: 'completed', code: { coding: [{ system: SCT, code: '73761001', display: 'Colonoscopy' }], text: 'Colonoscopy' }, subject, performedDateTime: day(1700), note: [{ text: 'Normal. Repeat in ten years.' }] });
   add({ resourceType: 'ServiceRequest', status: 'active', intent: 'order', code: { text: 'Referral: follow-up CT chest in 12 months' }, subject, authoredOn: day(35), reasonReference: [ref(nodule, 'Lung nodule')], requester: who(gp), performer: [ref(rad, rad.name)] });
 
