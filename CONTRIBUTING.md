@@ -45,3 +45,15 @@ The screens are in `web/src/pages`, shared data loading in `web/src/data.ts`, an
 Keep each one to a single change, say what you tested, and describe anything a person upgrading must do.
 
 Every pull request is checked automatically (`.github/workflows/ci.yml`): the tests run, the web app is type checked and built, and the portal image is built. Nothing is deployed. If you add a dependency, commit the updated `package-lock.json` with it.
+
+## Versions and releases
+
+Ferguson has a version number, `major.minor.patch`. It is in `package.json`, and a running copy reports it on `/api/health` and on the Settings screen under Server. While the number starts with 0, a minor step may include a change that needs action when upgrading; the release notes say so.
+
+A release is made by hand, when something worth deploying has been merged:
+
+1. In a pull request, set the new number with `npm version <number> --no-git-tag-version` in the top folder and again in `web/`. A test fails if the two disagree.
+2. After it is merged, tag that commit `v<number>` and push the tag.
+3. Publish a GitHub Release from the tag with a few lines on what changed and anything a person upgrading must do.
+
+To run a particular release, check out its tag before building.

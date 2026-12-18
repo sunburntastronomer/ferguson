@@ -51,7 +51,7 @@ const NAV: { path: string; label: string; ready: boolean }[] = [
   { path: '/about', label: 'About Ferguson', ready: true },
 ];
 
-interface Health { portal: string; fhir: string; fhirVersion?: string; ms?: number; writes?: boolean; error?: string }
+interface Health { portal: string; version?: string; fhir: string; fhirVersion?: string; ms?: number; writes?: boolean; error?: string }
 
 function useHealth() {
   const [h, setH] = useState<Health | null>(null);
