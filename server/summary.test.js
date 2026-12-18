@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from '../demo/seed.mjs';
-import { gather, assemble, notesFor, fileName, SECTIONS, vitalName, rulesFrom, RULES } from './summary.js';
+import { gather, assemble, notesFor, fileName, SECTIONS, vitalName, rulesFrom, RULES, custodianFrom } from './summary.js';
 import { renderPdf, plain } from './summary-pdf.js';
 
 const NOW = Date.UTC(2026, 11, 10, 1, 0, 0);
@@ -280,3 +280,28 @@ function fmtDay(d) {
   const [y, m, day] = d.split('-');
   return `${Number(day)} ${['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'][Number(m) - 1]} ${y}`;
 }
+
+test('the Composition names a custodian that is an Organization inside the document', async () => {
+  // Nothing configured: the record is the person's own, and the summary says so
+  const { bundle } = await summary();
+  const comp = bundle.entry[0].resource;
+  const org = bundle.entry.find((e) => e.fullUrl === comp.custodian.reference)?.resource;
+  assert.equal(org?.resourceType, 'Organization');
+  assert.deepEqual(org.meta.profile, ['http://hl7.org.au/fhir/ps/StructureDefinition/au-ps-organization']);
+  assert.equal(org.name, 'Personal health record of Alex Example, kept by them in Ferguson');
+  assert.equal(comp.custodian.display, org.name);
+  assert.ok(org.text?.div && !org.identifier);
+
+  // site.json summary.custodian: a name, with an HPI-O and an ABN when they are well formed
+  const g = await gather(demoReader(build(NOW)), { now: NOW });
+  const named = assemble(g, { now: NOW, uuid, custodian: { name: ' Example Family Practice ', hpio: '8003 6200 0000 0001', abn: '12 345 678 901' } }).bundle;
+  const o = named.entry.find((e) => e.fullUrl === named.entry[0].resource.custodian.reference).resource;
+  assert.equal(o.name, 'Example Family Practice');
+  assert.deepEqual(o.identifier.map((i) => [i.system, i.value]), [
+    ['http://ns.electronichealth.net.au/id/hi/hpio/1.0', '8003620000000001'], ['http://hl7.org.au/id/abn', '12345678901'],
+  ]);
+  // Badly formed numbers are left out, never guessed at; without a name the setting is ignored
+  assert.equal(custodianFrom({ name: 'Example Clinic', hpio: '123', abn: 'abc' }, 'Alex Example').identifier, undefined);
+  assert.match(custodianFrom({ abn: '12345678901' }, 'Alex Example').name, /^Personal health record of Alex Example/);
+  assert.equal(custodianFrom({ abn: '12345678901' }, 'Alex Example').identifier, undefined);
+});
