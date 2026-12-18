@@ -1,0 +1,10 @@
+# Maintenance only: publishes the FHIR server itself on this computer, at http://localhost:8080/fhir.
+# The FHIR server has no login and no guard. While this is on, any program on this computer can read, change
+# and delete the record without a reason or a Provenance entry. Turn it on for the task, then turn it off.
+#
+#   on:   docker compose -f docker-compose.yml -f docker-compose.admin.yml up -d fhir
+#   off:  docker compose up -d fhir
+services:
+  fhir:
+    ports:
+      - "127.0.0.1:8080:8080"

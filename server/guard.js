@@ -76,3 +76,40 @@ export function operationOutcome(reason) {
     issue: [{ severity: 'error', code: 'forbidden', diagnostics: `Health portal: ${reason}` }],
   };
 }
+
+/**
+ * Is this a change being asked for by a page on another website?
+ * A browser will send a POST from any page to http://localhost, and the portal trusts localhost. So every request
+ * that changes something must come from the portal's own pages, or from something that is not a browser page at all
+ * (a phone Shortcut, the importers), which sends neither header.
+ * @param {string} method HTTP method
+ * @param {Record<string, string|string[]|undefined>} headers request headers, lower-case names
+ * @returns {boolean} true when the request must be refused
+ */
+export function fromAnotherSite(method, headers) {
+  if (['GET', 'HEAD', 'OPTIONS'].includes(String(method).toUpperCase())) return false;
+  const one = (v) => String(Array.isArray(v) ? v[0] : v ?? '').trim().toLowerCase();
+  const origin = one(headers.origin);
+  // "null" is what a browser sends from a sandboxed frame or a local file: never the portal's own page
+  if (origin && origin.replace(/^https?:\/\//, '') !== one(headers.host)) return true;
+  const site = one(headers['sec-fetch-site']);
+  if (site && site !== 'same-origin' && site !== 'none') return true;
+  return false;
+}
+
+/**
+ * The Content-Type to send on to the FHIR server with a request body, or null if the body must be refused.
+ * Only FHIR JSON goes through, under one clean header. The FHIR server reads a comma-separated header loosely,
+ * so a value such as "text/plain;a=b,application/fhir+json" must not reach it.
+ * @param {string|undefined} header the Content-Type the portal received
+ * @param {{form?: boolean}} [opts] form: also allow a form body (a search sent by POST)
+ * @returns {string|null}
+ */
+export function fhirContentType(header, opts = {}) {
+  const value = String(header ?? '').trim().toLowerCase();
+  if (!value || value.includes(',')) return null;
+  const type = value.split(';')[0].trim();
+  if (type === 'application/fhir+json' || type === 'application/json') return 'application/fhir+json; charset=utf-8';
+  if (opts.form && type === 'application/x-www-form-urlencoded') return 'application/x-www-form-urlencoded';
+  return null;
+}
