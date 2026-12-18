@@ -10,6 +10,10 @@ Thank you for helping. Ferguson holds the most private data a person has, so a f
 - Screenshots in issues and pull requests must come from made-up data.
 - Before you push, read your own diff. If you find something private already pushed, tell the maintainer straight away: removing it needs the history rewritten.
 
+## Security problems
+
+Report them privately, never in a public issue or pull request. See [SECURITY.md](SECURITY.md).
+
 ## Design rules the code follows
 
 - **The FHIR server is the master copy.** The portal keeps no health data of its own.
