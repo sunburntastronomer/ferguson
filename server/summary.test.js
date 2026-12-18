@@ -2,7 +2,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { build } from '../demo/seed.mjs';
-import { gather, assemble, notesFor, fileName, SECTIONS, vitalName, rulesFrom, RULES, custodianFrom } from './summary.js';
+import { gather, assemble, notesFor, fileName, SECTIONS, vitalName, rulesFrom, RULES, custodianFrom, terminologyNotLoaded } from './summary.js';
 import { renderPdf, plain } from './summary-pdf.js';
 
 const NOW = Date.UTC(2026, 11, 10, 1, 0, 0);
@@ -304,4 +304,27 @@ test('the Composition names a custodian that is an Organization inside the docum
   assert.equal(custodianFrom({ name: 'Example Clinic', hpio: '123', abn: 'abc' }, 'Alex Example').identifier, undefined);
   assert.match(custodianFrom({ abn: '12345678901' }, 'Alex Example').name, /^Personal health record of Alex Example/);
   assert.equal(custodianFrom({ abn: '12345678901' }, 'Alex Example').identifier, undefined);
+});
+
+test('tells apart the warnings that only say the server has no terminology loaded', () => {
+  const w = (text, severity = 'warning') => ({ severity, text });
+  // The wordings HAPI FHIR 9 gave for the demo patient's summary
+  for (const text of [
+    "ValueSet 'https://healthterminologies.gov.au/fhir/ValueSet/clinical-condition-1' not found",
+    "ValueSet 'https://healthterminologies.gov.au/fhir/ValueSet/spia-pathology-reporting-1' not found (validating against http://hl7.org.au/fhir/ps/StructureDefinition/au-ps-diagnosticresult-path|1.0.0 [AUPSPathologyResult])",
+    "CodeSystem is unknown and can't be validated: http://loinc.org for 'http://loinc.org#60591-5'",
+    "CodeSystem is unknown and can't be validated: http://loinc.org for 'http://loinc.org#85354-9' (validating against http://hl7.org/fhir/StructureDefinition/vitalsigns|4.0.1 [observation-vitalsigns])",
+    "A definition for CodeSystem 'http://snomed.info/sct' version 'http://snomed.info/sct/32506021000036107' could not be found, so the code cannot be validated",
+    "Unable to expand ValueSet: cannot apply filters '[org.hl7.fhir.r5.model.ValueSet$ConceptSetFilterComponent@1cbbf694]' because CodeSystem 'http://snomed.info/sct' is ignored/not-present",
+  ]) assert.equal(terminologyNotLoaded(w(text)), true, text);
+  // Things a person should still look at
+  for (const text of [
+    'Found multiple matching profiles among 2 choices: http://hl7.org.au/fhir/ps/StructureDefinition/au-ps-diagnosticresult-path, http://hl7.org/fhir/StructureDefinition/Observation',
+    "None of the codings provided are in the value set 'Medical Devices - IPS' (http://hl7.org/fhir/uv/ips/ValueSet/medical-devices-uv-ips|2.0.1), and a coding is recommended to come from this value set (codes = http://snomed.info/sct#702172008)",
+    'Code validation occurred using a ValueSet expansion that was pre-calculated at 2026-12-18T19:46:15.782+00:00',
+    "Composition.custodian: minimum required = 1, but only found 0",
+  ]) assert.equal(terminologyNotLoaded(w(text)), false, text);
+  // An error is never set aside, whatever it says
+  assert.equal(terminologyNotLoaded(w("CodeSystem is unknown and can't be validated: http://loinc.org for 'http://loinc.org#1-1'", 'error')), false);
+  assert.equal(terminologyNotLoaded(w("ValueSet 'x' not found", 'fatal')), false);
 });

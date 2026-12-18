@@ -2,7 +2,7 @@ import { useEffect, useMemo, useState } from 'react';
 import { useLoad } from '../useLoad';
 import { href } from '../router';
 
-interface Issue { severity: string; text: string; where: string; ref: string | null }
+interface Issue { severity: string; text: string; where: string; ref: string | null; terminology?: boolean }
 interface Check { profilesInstalled: boolean; issues: Issue[] }
 interface Item { ref: string; label: string; when: string; included: boolean; rule: string | null; yours: boolean }
 interface Curation { key: string; title: string; items: Item[] }
@@ -87,8 +87,10 @@ export function Summary() {
   if (!data.data || !comp) return null;
   const entries = data.data.bundle.entry?.length ?? 0;
   const problems = check.result?.issues.filter((i) => i.severity === 'error' || i.severity === 'fatal') ?? [];
-  const warnings = check.result?.issues.filter((i) => i.severity === 'warning') ?? [];
-  const info = check.result?.issues.filter((i) => i.severity === 'information') ?? [];
+  // Set apart: the server saying it has no copy of a code system or value set, which is not a fault in the summary
+  const unchecked = check.result?.issues.filter((i) => i.terminology) ?? [];
+  const warnings = check.result?.issues.filter((i) => i.severity === 'warning' && !i.terminology) ?? [];
+  const info = check.result?.issues.filter((i) => i.severity === 'information' && !i.terminology) ?? [];
 
   return (
     <div className="summary">
@@ -141,6 +143,10 @@ export function Summary() {
           )}
           {problems.length > 0 && <IssueList title={`${problems.length} problem${problems.length === 1 ? '' : 's'}`} issues={problems} open />}
           {warnings.length > 0 && <IssueList title={`${warnings.length} warning${warnings.length === 1 ? '' : 's'}`} issues={warnings} open={problems.length === 0} />}
+          {unchecked.length > 0 && (
+            <IssueList title={`${unchecked.length} code${unchecked.length === 1 ? '' : 's'} the server could not check (terminology not loaded)`} issues={unchecked}
+              note="This is expected and is not a fault in the summary. Your FHIR server has no copy of the code systems and value sets these codes come from (such as LOINC, SNOMED CT-AU and the Australian value sets), so it can't look them up." />
+          )}
         </div>
       )}
 
@@ -159,10 +165,11 @@ export function Summary() {
   );
 }
 
-function IssueList({ title, issues, open }: { title: string; issues: Issue[]; open?: boolean }) {
+function IssueList({ title, issues, open, note }: { title: string; issues: Issue[]; open?: boolean; note?: string }) {
   return (
     <details open={open}>
       <summary>{title}</summary>
+      {note && <p className="muted small">{note}</p>}
       <table className="list">
         <tbody>
           {issues.map((i, n) => {

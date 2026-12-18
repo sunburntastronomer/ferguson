@@ -714,3 +714,18 @@ export function notesFor(g) {
 export function fileName(view, ext) {
   return `${view.day} Australian Patient Summary - ${view.patient.name || 'patient'}.${ext}`.replace(/[\u0000-\u001f\/:*?"<>|\\]/g, ' ');
 }
+
+// Warnings that only say the FHIR server could not look a code up, because it has no copy of the code system or
+// value set (LOINC, SNOMED CT-AU, AMT and the NCTS value sets are not loaded). They say nothing about the summary
+// itself. The wordings are the ones HAPI FHIR 9 gave for the demo patient's summary; an error is never one of these.
+const NOT_LOADED = [
+  /^ValueSet '[^']+' not found\b/,
+  /^CodeSystem is unknown and can't be validated\b/,
+  /^A definition for CodeSystem '[^']+'(?: version '[^']+')? could not be found, so the code cannot be validated\b/,
+  /^Unable to expand ValueSet\b.*\bCodeSystem '[^']+' is ignored\/not-present\b/,
+];
+export function terminologyNotLoaded(issue) {
+  if (issue?.severity !== 'warning' && issue?.severity !== 'information') return false;
+  const text = String(issue.text ?? '');
+  return NOT_LOADED.some((re) => re.test(text));
+}
