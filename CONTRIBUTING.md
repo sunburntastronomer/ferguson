@@ -40,6 +40,16 @@ docker compose -f testbed/docker-compose.yml up -d --build     # http://localhos
 
 The screens are in `web/src/pages`, shared data loading in `web/src/data.ts`, and the server in `server/`. Config files under `config/` are read on each request, so editing one needs no rebuild.
 
+## Checking the patient summary against AU PS
+
+Use the demo patient (Alex Example) for every check. Never send a summary of a real record to any outside service.
+
+1. **The tests.** `npm test` builds the demo patient's summary and checks its shape.
+2. **The profile check.** On the test copy, open Patient summary and press *Check against AU PS*. The FHIR server checks the document against the AU PS 1.0.0 profiles. Expect no problems. The codes it could not look up are listed in their own closed group.
+3. **The Inferno AU PS test kit**, when a change touches what goes into the summary. Download the demo summary's FHIR file from the test copy. At <https://inferno.hl7.org.au/test-kits/au-ps/> start the *AU PS 1.0.0* suite, choose the Bundle Resource method, paste the file and run the *AU PS Bundle Instance* group. The kit checks things the profile check does not, such as the Must Support elements and whether the Composition's subject, author, custodian and attester resolve. It keeps the pasted document in the session, and anyone with the session link can read it, which is one more reason to use only the demo patient. The kit can also be run on your own computer from <https://github.com/hl7au/au-ps-inferno>.
+
+The kit's other groups (*Retrieve Capability Statement*, *Retrieve AU PS Bundle* and *Generate AU PS using IPS $summary*) are out of scope. They need a FHIR server the kit can reach, and a Ferguson install is deliberately not reachable from the internet. Ferguson also builds the summary on request at `/api/summary/fhir` and has no `Patient/$summary` operation.
+
 ## Pull requests
 
 Keep each one to a single change, say what you tested, and describe anything a person upgrading must do.
